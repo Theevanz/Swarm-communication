@@ -1,0 +1,28 @@
+{
+  "name": "bulletin-mcp",
+  "version": "0.1.0",
+  "description": "Core multi-room public bulletin MCP server for multi-agent swarms.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "start:stdio": "node dist/stdio.js",
+    "dev": "tsx watch src/index.ts",
+    "test:smoke": "tsx scripts/smoke-test.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "express": "^4.21.2",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^20.17.21",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3"
+  }
+}

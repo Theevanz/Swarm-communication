@@ -1,0 +1,14 @@
+{
+  "entries": [
+    {
+      "path": ".",
+      "include_only": ["swarm-lead"]
+    },
+    {
+      "path": "core"
+    },
+    {
+      "path": "modules"
+    }
+  ]
+}

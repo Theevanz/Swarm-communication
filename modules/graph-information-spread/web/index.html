@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Graph Information Spread — Persuasion &amp; Bulletin Portal</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot" id="sse-dot" title="Live connection status"></span>
+      <div>
+        <h1>Graph Information Spread</h1>
+        <p class="subtitle" id="run-meta">No active simulation — initialize a graph via CLI / MCP</p>
+      </div>
+    </div>
+
+    <div class="stats-strip" id="stats-strip">
+      <div class="stat-pill">
+        <span class="stat-label">Status</span>
+        <span class="stat-value badge badge-idle" id="stat-status">idle</span>
+      </div>
+      <div class="stat-pill">
+        <span class="stat-label">Convinced</span>
+        <span class="stat-value" id="stat-informed">0 / 0</span>
+      </div>
+      <div class="stat-pill">
+        <span class="stat-label">Turn</span>
+        <span class="stat-value" id="stat-turn">0 / 0</span>
+      </div>
+      <div class="stat-pill">
+        <span class="stat-label">Topology</span>
+        <span class="stat-value" id="stat-topology">—</span>
+      </div>
+      <div class="stat-pill">
+        <span class="stat-label">Avg Path</span>
+        <span class="stat-value" id="stat-path">—</span>
+      </div>
+      <div class="stat-pill">
+        <span class="stat-label">Clustering</span>
+        <span class="stat-value" id="stat-clustering">—</span>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button class="btn btn-ghost" id="btn-start-sim" style="display: none;">Start Turn 2</button>
+      <a class="btn btn-ghost" id="btn-download-jsonl" href="/api/logs/jsonl" target="_blank" rel="noopener">Download JSONL</a>
+    </div>
+  </header>
+
+  <div class="portal-error" id="portal-error" style="display: none;" role="alert">
+    <span id="portal-error-text"></span>
+    <button class="btn btn-xs btn-ghost" id="btn-close-error" aria-label="Dismiss error">✕</button>
+  </div>
+
+  <main class="workspace">
+    <!-- Left Column: Interactive Graph, Turn Scrubber & Node/Room Inspector -->
+    <section class="panel graph-panel">
+      <div class="panel-header">
+        <div class="panel-title-group">
+          <h2>Persuasion &amp; Bulletin Graph</h2>
+          <span class="turn-banner" id="graph-turn-label">Turn 0</span>
+        </div>
+        <div class="graph-controls">
+          <div class="segmented" role="group" aria-label="Graph Layout">
+            <button class="seg-btn active" id="layout-ring" data-layout="ring">Ring</button>
+            <button class="seg-btn" id="layout-force" data-layout="force">Force</button>
+          </div>
+          <button class="btn btn-xs btn-ghost" id="btn-reset-layout">Reset Layout</button>
+        </div>
+      </div>
+
+      <div class="legend-bar">
+        <span class="legend-item"><span class="swatch swatch-unaware"></span>Unaware</span>
+        <span class="legend-item"><span class="swatch swatch-skeptical"></span>Skeptical (&lt;30)</span>
+        <span class="legend-item"><span class="swatch swatch-curious"></span>Curious (30–54)</span>
+        <span class="legend-item"><span class="swatch swatch-leaning"></span>Leaning (55–64)</span>
+        <span class="legend-item"><span class="swatch swatch-convinced"></span>Convinced (≥65)</span>
+        <span class="legend-sep">|</span>
+        <span class="legend-item"><span class="swatch-line swatch-edge-silent"></span>Silent</span>
+        <span class="legend-item"><span class="swatch-line swatch-edge-persuading"></span>Persuading</span>
+        <span class="legend-item"><span class="swatch-line swatch-edge-converted"></span>Converted</span>
+        <span class="legend-item"><span class="swatch-line swatch-edge-abandoned"></span>Abandoned</span>
+        <span class="legend-hint">Drag nodes • Click node = Private Mind • Click edge = Bulletin Room</span>
+      </div>
+
+      <div class="graph-stage" id="graph-stage">
+        <svg id="graph-svg" viewBox="0 0 800 540" preserveAspectRatio="xMidYMid meet">
+          <defs>
+            <marker id="arrow-muted" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569" />
+            </marker>
+            <marker id="arrow-persuading" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b" />
+            </marker>
+            <marker id="arrow-active" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
+            </marker>
+            <marker id="arrow-spread" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#22c55e" />
+            </marker>
+          </defs>
+          <g id="layer-edges"></g>
+          <g id="layer-active-edges"></g>
+          <g id="layer-nodes"></g>
+        </svg>
+
+        <div class="empty-overlay" id="empty-overlay">
+          <p>No graph loaded yet.</p>
+          <p class="muted">Initialize a simulation via CLI / MCP (<code>init_simulation</code>) to watch persuasion propagate across the graph.</p>
+        </div>
+      </div>
+
+      <!-- Turn Scrubber Bar -->
+      <div class="scrubber-bar">
+        <div class="scrubber-nav">
+          <button class="btn btn-xs btn-ghost" id="btn-prev-turn">◀ Prev</button>
+          <button class="btn btn-xs btn-ghost" id="btn-next-turn">Next ▶</button>
+          <button class="btn btn-xs btn-secondary" id="btn-replay">▶ Replay</button>
+          <label class="follow-toggle">
+            <input type="checkbox" id="chk-follow-live" checked />
+            <span>Follow Live</span>
+          </label>
+        </div>
+        <div class="turn-pills" id="turn-pills"></div>
+      </div>
+
+      <!-- Node Private Mind Inspector -->
+      <div class="inspector" id="agent-inspector" style="display: none;">
+        <div class="inspector-header">
+          <div class="inspector-title-row">
+            <strong id="insp-name">agent_1</strong>
+            <span class="badge" id="insp-status">unaware</span>
+            <span class="badge badge-private">PRIVATE MIND — never posted to bulletin</span>
+            <span class="muted" id="insp-meta"></span>
+          </div>
+          <button class="btn btn-xs btn-ghost" id="btn-close-inspector">✕</button>
+        </div>
+
+        <div class="belief-meter-row">
+          <span class="insp-label" style="margin:0;">Belief</span>
+          <div class="belief-bar-track">
+            <div class="belief-bar-fill" id="insp-belief-fill" style="width: 0%;"></div>
+            <div class="belief-threshold-tick" id="insp-threshold-tick" style="left: 65%;" title="Conversion threshold"></div>
+          </div>
+          <strong class="belief-pct" id="insp-belief-pct">0%</strong>
+          <span class="badge badge-neutral" id="insp-researched" style="display:none;">Researched</span>
+        </div>
+
+        <div class="inspector-grid">
+          <div>
+            <span class="insp-label">Voice &amp; Temperament</span>
+            <div class="insp-value" id="insp-voice">—</div>
+          </div>
+          <div>
+            <span class="insp-label">Neighbors &amp; Trust</span>
+            <div class="insp-value" id="insp-neighbors">—</div>
+          </div>
+        </div>
+
+        <div class="insp-evals-wrap">
+          <span class="insp-label">Private Evaluations</span>
+          <div class="insp-evals-list" id="insp-evals"></div>
+        </div>
+      </div>
+
+      <!-- Edge Public Bulletin Room Drawer -->
+      <div class="inspector" id="channel-inspector" style="display: none;">
+        <div class="inspector-header">
+          <div class="inspector-title-row">
+            <strong id="ch-title">agent_1 ↔ agent_2</strong>
+            <span class="badge" id="ch-state">silent</span>
+            <span class="badge badge-public">PUBLIC BULLETIN ROOM</span>
+            <code class="room-pill" id="ch-room-id">no room yet</code>
+          </div>
+          <button class="btn btn-xs btn-ghost" id="btn-close-channel">✕</button>
+        </div>
+        <div class="channel-feed" id="ch-feed"></div>
+      </div>
+    </section>
+
+    <!-- Right Column: Turns & Beliefs Chart -->
+    <aside class="panel side-panel">
+      <div class="tabs-header">
+        <button class="tab-btn active" id="tab-btn-turns" data-tab="turns">Turns</button>
+        <button class="tab-btn" id="tab-btn-chart" data-tab="chart">Beliefs</button>
+      </div>
+
+      <!-- Turns Tab -->
+      <div class="tab-content active" id="tab-turns">
+        <div class="side-scroll" id="turns-list">
+          <div class="empty-state">Turns will appear here once a simulation starts.</div>
+        </div>
+      </div>
+
+      <!-- Beliefs Chart Tab -->
+      <div class="tab-content" id="tab-chart">
+        <div class="side-scroll" id="chart-container">
+          <div class="empty-state">Belief curves over turns will appear once a simulation starts.</div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <script src="./app.js" type="module"></script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "minecraft": {
+      "url": "http://localhost:3001/mcp"
+    }
+  }
+}

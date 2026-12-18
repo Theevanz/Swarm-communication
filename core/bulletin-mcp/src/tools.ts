@@ -1,0 +1,107 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { BulletinRoomStore } from "./store.js";
+import {
+  createRoomInputSchema,
+  errResult,
+  getMessagesInputSchema,
+  getRoomInfoInputSchema,
+  okResult,
+  postMessageInputSchema,
+  RoomError,
+  waitForMessagesInputSchema,
+} from "./types.js";
+
+function wrapTool<Args>(
+  fn: (args: Args) => unknown | Promise<unknown>
+): (args: Args) => Promise<CallToolResult> {
+  return async (args: Args) => {
+    try {
+      const value = await fn(args);
+      return okResult(value);
+    } catch (err) {
+      if (err instanceof RoomError) {
+        return errResult(err.message, err.hint);
+      }
+      return errResult(err instanceof Error ? err.message : String(err));
+    }
+  };
+}
+
+/**
+ * Registers ONLY the 6 canonical public-only bulletin MCP tools.
+ * Zero private thoughts, drafts, personas, or metrics ever touch this MCP server.
+ */
+export function createBulletinMcpServer(store: BulletinRoomStore): McpServer {
+  const server = new McpServer({
+    name: "bulletin-mcp",
+    version: "0.1.0",
+  });
+
+  server.tool(
+    "create_room",
+    "Creates a fresh isolated bulletin room with a unique room_id without wiping prior rooms.",
+    createRoomInputSchema.shape,
+    wrapTool((args) =>
+      store.createRoom({
+        name: args.name,
+        group_name: args.group_name,
+        topic: args.topic,
+        member_names: args.member_names ?? [],
+        room_id: args.room_id,
+      })
+    )
+  );
+
+  server.tool(
+    "list_rooms",
+    "Lists all public bulletin rooms and their message counts (newest first).",
+    {},
+    wrapTool(() => store.listRooms())
+  );
+
+  server.tool(
+    "get_room_info",
+    "Returns public metadata for a room: room_id, name, topic, member_names, and message_count.",
+    getRoomInfoInputSchema.shape,
+    wrapTool((args) => store.getInfo(args.room_id))
+  );
+
+  server.tool(
+    "get_messages",
+    "Returns public messages sent in a room (optionally after since_message_id).",
+    getMessagesInputSchema.shape,
+    wrapTool((args) => store.getMessages(args.since_message_id ?? undefined, args.room_id))
+  );
+
+  server.tool(
+    "post_message",
+    "Posts a public message into a room so all members in that room_id see it.",
+    postMessageInputSchema.shape,
+    wrapTool((args) => {
+      const message = store.addMessage(
+        args.sender,
+        args.text,
+        args.reply_to_message_id ?? null,
+        args.room_id
+      );
+      return { ok: true, message };
+    })
+  );
+
+  server.tool(
+    "wait_for_messages",
+    "Blocks at zero token cost until a new message arrives in room_id after since_message_id (or timeout).",
+    waitForMessagesInputSchema.shape,
+    wrapTool((args) =>
+      store.waitForMessages({
+        roomId: args.room_id,
+        sinceMessageId: args.since_message_id ?? undefined,
+        timeoutMs: args.timeout_ms,
+        ignoreSender: args.ignore_sender,
+      })
+    )
+  );
+
+  return server;
+}

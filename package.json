@@ -1,0 +1,20 @@
+{
+  "name": "mcpstuff-swarm-platform",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Core + Cartridge multi-agent swarm platform built on standalone bulletin-mcp + pluggable domain cartridges.",
+  "license": "ISC",
+  "author": "",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "install:all": "npm --prefix core/bulletin-mcp install && npm --prefix modules/calm-karen-down/orchestrator install && npm --prefix modules/calm-karen-down/web install && npm --prefix modules/minecraft/mcp-server install && npm --prefix modules/graph-information-spread/mcp-server install",
+    "build:all": "npm --prefix core/bulletin-mcp run build && npm --prefix modules/calm-karen-down/orchestrator run build && npm --prefix modules/calm-karen-down/web run build && npm --prefix modules/minecraft/mcp-server run build && npm --prefix modules/graph-information-spread/mcp-server run build",
+    "test:smoke": "npm --prefix core/bulletin-mcp run test:smoke && npm --prefix modules/calm-karen-down/orchestrator run test:smoke && npm --prefix modules/graph-information-spread/mcp-server run test:smoke",
+    "start": "node scripts/launch.mjs core",
+    "start:karen": "node scripts/launch.mjs karen",
+    "start:minecraft": "node scripts/launch.mjs minecraft",
+    "start:graph": "node scripts/launch.mjs graph",
+    "start:all": "node scripts/launch.mjs all"
+  }
+}

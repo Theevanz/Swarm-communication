@@ -1,0 +1,11 @@
+{
+  "name": "calm-karen-down",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "install:all": "npm --prefix ../../core/bulletin-mcp install && npm --prefix orchestrator install && npm --prefix web install",
+    "build:all": "npm --prefix ../../core/bulletin-mcp run build && npm --prefix orchestrator run build && npm --prefix web run build",
+    "test:smoke": "npm --prefix ../../core/bulletin-mcp run test:smoke && npm --prefix orchestrator run test:smoke",
+    "start": "node runner.mjs"
+  }
+}
