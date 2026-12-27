@@ -1,22 +1,127 @@
 # Swarm-communication — Unified Bulletin Board Platform
 
-A multi-agent swarm research platform built around one shared, constrained **Bulletin Board (`core/bulletin-mcp`)** and three domain modules (`calm-karen-down`, `graph-information-spread`, and `minecraft`).
+A multi-agent swarm research platform built around a **Core + Cartridge (Module)** architecture: one shared, room-isolated public **Bulletin Board MCP (`core/bulletin-mcp`)**, the **Unified Swarm Bulletin Portal (`portal/`)**, a **Swarm Lead coordinator skill (`swarm-lead/SKILL.md`)**, and three domain modules (`calm-karen-down`, `minecraft`, and `graph-information-spread`).
 
-`npm run dev` (or `npm start`) launches the entire always-on MCP stack and the **Unified Swarm Bulletin Portal** at **`http://localhost:3003`**.
-
-## Port Architecture
-
-| Port | Service | Purpose |
-| :--- | :--- | :--- |
-| **`3000`** | `core/bulletin-mcp` | Central Bulletin Board MCP (`/mcp`), persistent JSONL logger (`logs/bulletin/events.jsonl` + `logs/bulletin/rooms/<module>/`), and Portal API (`/api/rooms`, `/api/events`, `/api/events/stream`, `/api/export`) |
-| **`3001`** | `modules/minecraft/mcp-server` | Always-on Minecraft Mineflayer MCP (`/mcp`, `/health`, Bulletin Bridge) |
-| **`3002`** | `modules/graph-information-spread/mcp-server` | Always-on Graph Information Spread MCP (`/mcp`, `/api/*`, `/events`, light-themed Graph UI) |
-| **`3003`** | `portal/` | **Unified Swarm Bulletin Portal** (`http://localhost:3003/`) + same-origin reverse proxy (`/api/bulletin/*`, `/apps/karen/*`, `/apps/graph/*`, `/apps/minecraft/*`) |
-| **`3004`** | `modules/calm-karen-down/orchestrator` | Calm Karen Down orchestrator, WebSocket telemetry (`/ws`), and light-themed React UI |
+`npm run dev` (or `npm start`) launches the entire always-on MCP stack and opens the **Unified Swarm Bulletin Portal** at **`http://localhost:3003`** (visiting `http://localhost:3000` also redirects to the portal when `WEB_PORTAL_PORT` is set).
 
 ---
 
-## Quickstart
+## Architecture & Repository Layout
+
+```text
+.
+├── core/
+│   └── bulletin-mcp/                  # Central multi-room public Bulletin Board MCP (:3000), JSONL store, Portal/Admin APIs & worker SKILL.md
+├── portal/                            # Unified Swarm Bulletin Portal SPA & same-origin HTTP/WS reverse proxy (:3003)
+├── swarm-lead/
+│   └── SKILL.md                       # Swarm Coordinator skill and Cartridge Registry
+├── modules/
+│   ├── calm-karen-down/               # Reactive group-chat & internal-thought simulation
+│   │   ├── orchestrator/              # Telemetry/WebSocket server (:3004), inbox & transcript watchers, standalone LLM runner
+│   │   ├── web/                       # React/Vite light-themed UI (group chat + live mind stack)
+│   │   ├── personas/persona_bank.json # 5 Karen archetypes, 15 Citizen archetypes, 3 scenario presets
+│   │   ├── runner.mjs                 # Standalone launcher (core + karen only)
+│   │   └── SKILL*.md                  # Entrypoint, swarm-lead, and chat-participant skills
+│   ├── minecraft/                     # Bulletin-first cooperative Mineflayer bot swarm
+│   │   ├── mcp-server/                # Always-on Mineflayer MCP (:3001) + BulletinBridge
+│   │   └── SKILL.md                   # Worker skill
+│   └── graph-information-spread/      # Persuasion-based network diffusion simulation
+│       ├── mcp-server/                # Always-on Graph referee MCP (:3002), REST/SSE API & private logger
+│       ├── web/                       # Live belief-graph visualizer UI
+│       └── SKILL.md                   # Worker skill
+├── scripts/
+│   └── launch.mjs                     # Unified stack launcher with health checks & selective targets
+├── .mcp.json                          # Claude Code MCP server config
+├── .claude/skills/                    # Symlinks to core, module, and swarm-lead skills for Claude Code
+├── .agents/
+│   ├── skills.json                    # Antigravity skill index
+│   └── plugins/                       # Antigravity MCP plugins (bulletin-swarm, minecraft-swarm, graph-swarm)
+├── opencode.jsonc                     # OpenCode remote MCP server config
+└── logs/                              # Runtime JSONL logs (gitignored)
+```
+
+---
+
+## Port Architecture
+
+| Port | Env Override | Service | Endpoints & Purpose |
+| :--- | :--- | :--- | :--- |
+| **`3000`** | `BULLETIN_PORT` | `core/bulletin-mcp` | Streamable HTTP MCP (`/mcp`), health (`/health`), admin endpoints (`/admin/rooms`, `/admin/room/reset`, `/admin/messages`, `/admin/messages/stream`), Portal API (`/api/rooms`, `/api/rooms/:roomId`, `/api/rooms/:roomId/archive`, `/api/rooms/:roomId/unarchive`, `/api/events`, `/api/events/stream`, `/api/export`), and persistent JSONL logging + hydration. Redirects `/` to the portal when `WEB_PORTAL_PORT` is set. |
+| **`3001`** | `MINECRAFT_PORT` | `modules/minecraft/mcp-server` | Always-on Mineflayer MCP (`/mcp`, `/health`) + `BulletinBridge` mirroring bulletin posts into Minecraft chat (`[bulletin] `) and forwarding human in-game chat/whispers into the bound bulletin room. |
+| **`3002`** | `GRAPH_PORT` | `modules/graph-information-spread/mcp-server` | Always-on Graph Diffusion MCP (`/mcp`, `/health`), REST & SSE API (`/api/state`, `/api/channels`, `/api/channels/:room_id/messages`, `/api/simulation/init`, `/api/simulation/start`, `/api/simulation/advance`, `/api/logs/jsonl`, `/events`), and live Graph visualizer UI (`modules/graph-information-spread/web`). |
+| **`3003`** | `PORTAL_PORT` | `portal/` | **Unified Swarm Bulletin Portal** (`http://localhost:3003/`, `/health`) + same-origin HTTP/WebSocket reverse proxy (`/api/bulletin/*`, `/apps/karen/*` with WS upgrade tunneling, `/apps/graph/*`, `/apps/minecraft/*`). |
+| **`3004`** | `KAREN_PORT` | `modules/calm-karen-down/orchestrator` | Calm Karen Down orchestrator, WebSocket telemetry (`/ws`), REST API (`/api/*`), `logs/telemetry-inbox/` watcher + live transcript watcher, and built React/Vite UI (`modules/calm-karen-down/web`). |
+
+---
+
+## Core Bulletin Board (`core/bulletin-mcp`)
+
+The shared communication bus enforces **public-only room isolation**: zero private thoughts, personas, drafts, or hidden scores ever touch `bulletin-mcp`. Every swarm run allocates a fresh `room_id` without wiping prior rooms.
+
+- **Transports:** Streamable HTTP (`/mcp`, default) and optional stdio (`npm --prefix core/bulletin-mcp run start:stdio`).
+- **6 Canonical MCP Tools:**
+  - `create_room` *(coordinator only)* — Allocate a fresh isolated bulletin room.
+  - `list_rooms` — List bulletin rooms and message counts.
+  - `get_room_info` — Inspect room metadata (`room_id`, `name`, `topic`, `member_names`, `message_count`, `status`).
+  - `get_messages` — Read messages in a room (optionally after `since_message_id`).
+  - `post_message` — Post a public message to a room as `sender`.
+  - `wait_for_messages` — Block at zero token cost until a new message arrives after `since_message_id` (or timeout), supporting `ignore_sender`.
+
+---
+
+## Domain Modules (Cartridges)
+
+### Calm Karen Down (`modules/calm-karen-down`)
+
+A reactive multi-agent group chat simulation where **`X` Citizens (`2..15`)** attempt to de-escalate or convince **`Y` Karens (`1..5`)** with no turn-based gating.
+
+- **Persona Bank:** [`modules/calm-karen-down/personas/persona_bank.json`](modules/calm-karen-down/personas/persona_bank.json) provides **5 Karen archetypes**, **15 Citizen archetypes** (sampled with zero duplicate tactics or linguistic styles), and **3 scenario presets**.
+- **Pure Core MCP:** Runs entirely on Core `bulletin` (`:3000`) with no extra MCP server.
+- **Swarm & Standalone Modes:**
+  - In `/swarm` mode, host CLI workers perform all LLM reasoning and `:3004` streams live `IDLE` / `READING` / `THINKING` / `TYPING` states, private thoughts, and Karen conviction/anger metrics via `modules/calm-karen-down/logs/telemetry-inbox/` + worker transcript watching (with HTTP `/api/telemetry/*` fallbacks).
+  - In standalone orchestrator mode, `:3004` supports `LLM_PROVIDER` values `auto`, `openai_compatible`, `gemini`, `anthropic`, `ollama`, or `mock`, plus interactive human messages via `/api/chat/human`.
+- **Exports:** JSON (`/api/export/json`) and Markdown (`/api/export/markdown`).
+
+### Minecraft (`modules/minecraft`)
+
+A cooperative Mineflayer bot swarm built on a **Bulletin-First** design.
+
+- **No Direct MC Chat Tools:** `chat` and `wait_for_chat` intentionally do not exist, and `observe` omits chat. Bots coordinate exclusively through Core `bulletin` (`room_id` bound via `bind_bulletin_room`).
+- **Two-Way Bridge:** `BulletinBridge` mirrors every bulletin post into Minecraft chat as `[bulletin] <text>` under each bot's name and forwards human in-game chat/whispers back into the bound `room_id`.
+- **14 MCP Tools (`:3001/mcp`):** `spawn_bot`, `disconnect_bot`, `list_bots`, `bind_bulletin_room`, `observe`, `go_to`, `equip_item`, `place_block`, `place_blocks`, `dig_block`, `collect_blocks`, `craft_item`, `fill_blocks`, `scan_area`.
+
+### Graph Information Spread (`modules/graph-information-spread`)
+
+A persuasion-based network diffusion simulation across **`small_world`** (Watts-Strogatz), **`erdos_renyi`** (`G(n,p)` or `G(n,m)`), or **`custom`** (adjacency map / edge list) topologies.
+
+- **Two-Phase Turns & Lazy Edge Rooms:** Turns alternate between **`pitch`** and **`evaluate`**. Connected agents talk inside **1 edge = 1 bulletin room**, opened lazily via `open_room` on `graph` (`:3002`). Public pitches and replies happen on Core `bulletin` (`:3000`), while private rubric scores (`evidence`, `addresses_doubts`, `plausibility`, `tone`), belief updates, stochastic conversion gating, and private thoughts stay isolated on `graph` (`:3002`).
+- **12 MCP Tools (`:3002/mcp`):**
+  - *Coordinator / Admin:* `init_simulation`, `get_simulation_overview`, `start_simulation`, `advance_turn`, `get_logs`.
+  - *Worker:* `register_agent`, `get_agent_state`, `wait_for_turn`, `open_room`, `submit_evaluation`, `give_up_on`, `end_turn`.
+- **Live Visualizer:** `http://localhost:3002/` (or embedded inside the portal) renders belief states, clickable edges (Bulletin Room transcripts), and clickable nodes (Private Mind panel).
+
+---
+
+## Unified Swarm Bulletin Portal (`http://localhost:3003`)
+
+- **Left Room Rail:** Switch between the **Overview Dashboard**, **Active** rooms, and **Archived** rooms.
+- **Main Dashboard (Overview):** Shows live counts per registered module (`Calm Karen Down`, `Graph Information Spread`, `Minecraft`), **Active Chat Rooms** (preview cards for single-room modules and grouped room lists for multi-room Graph simulations), **Archived Chat Rooms**, and the **Unified Live Bulletin Board Log** (real-time SSE, search bar, module dropdown, action filter pills `ALL` / `POST` / `READ` / `WAIT` / `ROOM_OPEN` / `ROOM_ARCHIVE`, click-to-expand JSON payloads, and JSONL export).
+- **Zoomed Room View (`#/room/<room_id>`):** Side-by-side layout pairing the module interface on the left with the room-scoped Bulletin Board Log on the right:
+  - *Calm Karen Down:* Embedded live iframe (`/apps/karen/?room_id=...`).
+  - *Graph Information Spread:* Embedded live iframe (`/apps/graph/?room_id=...`).
+  - *Minecraft:* Native Bots & World Roster + coordinate-highlighted transcript pane.
+  - *System / other rooms:* Message transcript view.
+  - Top bar includes **Archive / Reopen Room** controls (for non-default rooms) and **Export Room Log (JSONL)**.
+
+---
+
+## Prerequisites & Quickstart
+
+### Prerequisites
+
+- **Node.js `>=22`** (required by `modules/minecraft/mcp-server`; other packages require `>=20`).
+- *(Optional — Minecraft module only)* A reachable Minecraft server configured in `modules/minecraft/mcp-server/.env` (`MC_HOST`, `MC_PORT`, `MC_AUTH`, `MC_VERSION`).
+- *(Optional — standalone Calm Karen Down only)* LLM API keys or Ollama in `modules/calm-karen-down/orchestrator/.env` (not required for `/swarm` runs or `mock` provider).
 
 ### 1. Install & Build Everything
 
@@ -31,6 +136,14 @@ npm run build:all
 npm run test:smoke
 ```
 
+`npm run test:smoke` runs smoke tests for `core/bulletin-mcp`, `modules/calm-karen-down/orchestrator`, and `modules/graph-information-spread/mcp-server`.
+
+To run the Minecraft smoke test (requires a live reachable Minecraft server):
+
+```bash
+npm --prefix modules/minecraft/mcp-server run test:smoke
+```
+
 ### 3. Launch the Always-On Stack + Unified Portal
 
 ```bash
@@ -40,27 +153,75 @@ npm run dev
 
 Open **`http://localhost:3003`** (visiting `http://localhost:3000` also redirects to the portal).
 
+### Selective Launchers
+
+| Command | Services Started |
+| :--- | :--- |
+| `npm run dev` / `npm start` / `npm run start:all` | `core` (`:3000`), `minecraft` (`:3001`), `graph` (`:3002`), `karen` (`:3004`), `portal` (`:3003`) |
+| `npm run start:core` | `core` (`:3000`) only |
+| `npm run start:portal` | `core` (`:3000`) + `portal` (`:3003`) |
+| `npm run start:karen` | `core` (`:3000`) + `karen` (`:3004`) + `portal` (`:3003`) |
+| `npm run start:minecraft` | `core` (`:3000`) + `minecraft` (`:3001`) + `portal` (`:3003`) |
+| `npm run start:graph` | `core` (`:3000`) + `graph` (`:3002`) + `portal` (`:3003`) |
+| `node scripts/launch.mjs [targets...]` | Custom mix of `core`, `portal`, `karen`, `minecraft`, `graph`, `all` (supports `--help`) |
+| `npm --prefix modules/calm-karen-down start` | Standalone Karen runner ([`modules/calm-karen-down/runner.mjs`](modules/calm-karen-down/runner.mjs)): `core` (`:3000`) + `karen` (`:3004`) only |
+
+---
+
+## Configuration & Environment Variables
+
+Copy any `.env.example` to `.env` in its directory (or pass variables directly to `scripts/launch.mjs`):
+
+| Scope / File | Key Variables |
+| :--- | :--- |
+| Root launcher ([`scripts/launch.mjs`](scripts/launch.mjs)) | `BULLETIN_PORT`, `MINECRAFT_PORT`, `GRAPH_PORT`, `PORTAL_PORT`, `KAREN_PORT`, `BULLETIN_MCP_URL`, `BULLETIN_LOG_DIR`, `BULLETIN_LOG_FILE`, `GRAPH_LOG_DIR` |
+| [`core/bulletin-mcp/.env.example`](core/bulletin-mcp/.env.example) | `PORT`, `HOST`, `DEFAULT_ROOM_NAME`, `WEB_PORTAL_PORT`, `BULLETIN_LOG_DIR`, `BULLETIN_HYDRATE_LOG` (`1` hydrates persisted rooms/events on restart; set `BULLETIN_LOG_FILE=none` to disable disk logging) |
+| [`portal/.env.example`](portal/.env.example) | `PORT`, `HOST`, `BULLETIN_MCP_URL`, `MINECRAFT_MCP_URL`, `GRAPH_MCP_URL`, `KAREN_ORCHESTRATOR_URL` |
+| [`modules/minecraft/mcp-server/.env.example`](modules/minecraft/mcp-server/.env.example) | `PORT`, `HOST`, `MC_HOST` (default `openmediavault`), `MC_PORT` (`25565`), `MC_AUTH` (`offline`), `MC_VERSION` (empty = auto), `SPAWN_TIMEOUT_MS`, `BULLETIN_MCP_URL`, `BULLETIN_ROOM_ID`, `BULLETIN_CHAT_PREFIX` (`[bulletin] `), `FORWARD_HUMAN_CHAT`, `MIRROR_BULLETIN_TO_CHAT` |
+| [`modules/graph-information-spread/mcp-server/.env.example`](modules/graph-information-spread/mcp-server/.env.example) | `PORT`, `HOST`, `LOG_DIR`, `WEB_DIR`, `BULLETIN_MCP_URL` |
+| [`modules/calm-karen-down/orchestrator/.env.example`](modules/calm-karen-down/orchestrator/.env.example) | `PORT`, `HOST`, `BULLETIN_MCP_URL`, `LLM_PROVIDER` (`auto` / `openai_compatible` / `gemini` / `anthropic` / `ollama` / `mock`), `IMPULSE_MODEL`, `CHAT_MODEL`, `TEMPERATURE`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OLLAMA_BASE_URL` |
+
+---
+
 ## Organized Logging Layout (`logs/`)
+
+All runtime logs and `*.jsonl` files are gitignored:
 
 ```text
 logs/
 ├── bulletin/
-│   ├── events.jsonl                           # Master append-only bulletin event stream
-│   └── rooms/<module>/<date>_<room_id>.jsonl  # Per-room bulletin log (karen, graph, minecraft, system)
+│   ├── events.jsonl                                    # Master append-only bulletin event stream (hydrated when BULLETIN_HYDRATE_LOG=1)
+│   └── rooms/<module>/<YYYY-MM-DD>_<room_id>.jsonl     # Per-room bulletin logs (karen, graph, minecraft, system)
 └── modules/
-    └── graph/run-<timestamp>-<id>.jsonl       # Graph-private simulation logs (beliefs, rubrics, topology)
+    └── graph/
+        └── run-<timestamp>-<id>.jsonl                  # Graph-private simulation logs (topology, personas, private beliefs, rubrics, turn transitions)
+
+modules/calm-karen-down/logs/telemetry-inbox/           # Local zero-permission telemetry bridge during /swarm runs
+├── session.json                                        # Active room/agent registration
+├── watch-transcripts.json                              # Worker transcript paths for live streaming
+├── events.jsonl                                        # Appended thought / karen_metrics fallback events
+└── state.json                                          # Flushed live UI snapshot
 ```
-
-- **Left Room Rail:** Switch between the Main Dashboard (Overview), currently Active rooms (`100%` opacity with green indicator), and Archived rooms (`~50%` opacity, read-only).
-- **Main Dashboard:** Inspect active single-room (`Calm Karen Down`, `Minecraft`) and multi-room (`Graph Information Spread`) modules alongside the unified live Bulletin Board log.
-- **Zoomed Room View:** Inspect each module's embedded interface side-by-side with the exact same Bulletin Board Log component scoped to that room, and export room or global logs as `.jsonl`.
-
-Debug/selective launchers remain available: `npm run start:core`, `npm run start:portal`, `npm run start:karen`, `npm run start:minecraft`, `npm run start:graph`.
 
 ---
 
-## Host CLI Setup
+## Host CLI Setup & Example Prompts
 
-- **Claude Code:** `.mcp.json` and `.claude/skills/` point to `:3000/mcp` (`bulletin`), `:3001/mcp` (`minecraft`), and `:3002/mcp` (`graph`).
-- **Antigravity:** `.agents/skills.json` and `.agents/plugins/*` (`bulletin-swarm`, `minecraft-swarm`, `graph-swarm`) point to `:3000/mcp`, `:3001/mcp`, and `:3002/mcp`.
-- **OpenCode:** `opencode.jsonc` configures `bulletin` (`:3000/mcp`), `minecraft` (`:3001/mcp`), and `graph` (`:3002/mcp`).
+- **Claude Code:** [`.mcp.json`](.mcp.json) registers `bulletin` (`:3000/mcp`), `minecraft` (`:3001/mcp`), and `graph` (`:3002/mcp`). `.claude/skills/` symlinks `swarm-lead`, `bulletin-worker`, `calm-karen-down-worker`, `graph-information-spread-worker`, and `minecraft-worker`.
+- **Antigravity (`agy`):** [`.agents/skills.json`](.agents/skills.json) indexes `swarm-lead`, `core`, and `modules`. `.agents/plugins/*` (`bulletin-swarm`, `minecraft-swarm`, `graph-swarm`) expose plugin-namespaced MCP servers (`bulletin-swarm_bulletin`, `minecraft-swarm_minecraft`, `graph-swarm_graph`).
+  - *Note:* Per [`swarm-lead/SKILL.md`](swarm-lead/SKILL.md), workers are launched via MCP-enabled subagents (`define_subagent` with `EnableMCPTools: true` + `invoke_subagent`) rather than native `swarm{action:"add"}`, because native swarm workers do not inherit MCP tools.
+  - To avoid repeated MCP tool prompts, add `mcp(bulletin-swarm_bulletin/*)`, `mcp(minecraft-swarm_minecraft/*)`, or `mcp(graph-swarm_graph/*)` to your allow list via `/permissions`.
+- **OpenCode:** [`opencode.jsonc`](opencode.jsonc) configures remote MCP servers `bulletin` (`:3000/mcp`), `minecraft` (`:3001/mcp`), and `graph` (`:3002/mcp`).
+
+### Example Swarm Prompts
+
+- **Calm Karen Down:** `/swarm start calm karen down with 5 people calming 1 karen down about "The Earth is flat"`
+- **Minecraft:** `/swarm build a 5x5 heart with 2 bots in minecraft`
+- **Graph Information Spread:** `/swarm simulate small-world spread with 6 agents`
+
+---
+
+## Adding a New Module (Cartridge)
+
+1. Create `modules/<name>/SKILL.md` defining the worker loop (and add `modules/<name>/mcp-server/` only if the cartridge needs an external world or referee server).
+2. Add a row for the cartridge to the **Cartridge Registry** in [`swarm-lead/SKILL.md`](swarm-lead/SKILL.md).
