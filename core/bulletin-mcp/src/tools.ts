@@ -49,6 +49,9 @@ export function createBulletinMcpServer(store: BulletinRoomStore): McpServer {
         topic: args.topic,
         member_names: args.member_names ?? [],
         room_id: args.room_id,
+        module: args.module,
+        parent_group: args.parent_group,
+        agent: args.agent,
       })
     )
   );
@@ -64,14 +67,39 @@ export function createBulletinMcpServer(store: BulletinRoomStore): McpServer {
     "get_room_info",
     "Returns public metadata for a room: room_id, name, topic, member_names, and message_count.",
     getRoomInfoInputSchema.shape,
-    wrapTool((args) => store.getInfo(args.room_id))
+    wrapTool((args) => {
+      const info = store.getInfo(args.room_id);
+      store.recordReadEvent(
+        info.room_id,
+        args.agent,
+        "get_room_info",
+        { room_id: info.room_id },
+        { message_count: info.message_count, status: info.status }
+      );
+      return info;
+    })
   );
 
   server.tool(
     "get_messages",
     "Returns public messages sent in a room (optionally after since_message_id).",
     getMessagesInputSchema.shape,
-    wrapTool((args) => store.getMessages(args.since_message_id ?? undefined, args.room_id))
+    wrapTool((args) => {
+      const resolvedId = store.resolveRoomId(args.room_id);
+      const messages = store.getMessages(args.since_message_id ?? undefined, resolvedId);
+      store.recordReadEvent(
+        resolvedId,
+        args.agent,
+        "get_messages",
+        {
+          room_id: resolvedId,
+          since_message_id: args.since_message_id ?? null,
+        },
+        { message_count: messages.length },
+        messages.length
+      );
+      return messages;
+    })
   );
 
   server.tool(
@@ -93,14 +121,21 @@ export function createBulletinMcpServer(store: BulletinRoomStore): McpServer {
     "wait_for_messages",
     "Blocks at zero token cost until a new message arrives in room_id after since_message_id (or timeout).",
     waitForMessagesInputSchema.shape,
-    wrapTool((args) =>
-      store.waitForMessages({
+    wrapTool(async (args) => {
+      const result = await store.waitForMessages({
         roomId: args.room_id,
         sinceMessageId: args.since_message_id ?? undefined,
         timeoutMs: args.timeout_ms,
         ignoreSender: args.ignore_sender,
-      })
-    )
+      });
+      store.recordWaitEvent(result.room_id, args.ignore_sender, result, {
+        room_id: result.room_id,
+        since_message_id: args.since_message_id ?? null,
+        timeout_ms: args.timeout_ms ?? 25000,
+        ignore_sender: args.ignore_sender ?? null,
+      });
+      return result;
+    })
   );
 
   return server;

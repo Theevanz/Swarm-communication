@@ -11,7 +11,6 @@ import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import express from "express";
 import { z } from "zod";
 import { type BulletinBus, type BulletinMessage, type BulletinRoom, HttpBulletinBus } from "../src/bulletin.js";
-import { app, simulator } from "../src/index.js";
 import {
   computeBeliefUpdate,
   conversionProbability,
@@ -22,6 +21,10 @@ import {
 import { SimulationManager } from "../src/simulator.js";
 import { buildTopology } from "../src/topology.js";
 import { ToolError } from "../src/types.js";
+
+const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "graph-info-spread-smoke-"));
+process.env.LOG_DIR = tempDir;
+const { app, simulator } = await import("../src/index.js");
 
 /** In-memory BulletinBus for deterministic unit tests (mirrors Core bulletin-mcp behaviour). */
 class InMemoryBulletinBus implements BulletinBus {
@@ -546,6 +549,8 @@ async function startStubBulletinServer(): Promise<{ url: string; bus: InMemoryBu
         name: z.string(),
         topic: z.string().optional(),
         member_names: z.array(z.string()).optional(),
+        module: z.string().optional(),
+        parent_group: z.string().optional(),
       },
       async (args) => ({
         content: [
@@ -775,7 +780,6 @@ async function runHttpAndMcpTests(): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "graph-info-spread-smoke-"));
   try {
     runPersuasionUnitTests();
     await runSimulatorUnitTests(tempDir);

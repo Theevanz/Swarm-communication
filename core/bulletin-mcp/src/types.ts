@@ -7,6 +7,31 @@ import { z } from "zod";
  * or internal agent metrics may EVER exist in this server.
  */
 
+export type ModuleType = "karen" | "graph" | "minecraft" | "system";
+export type RoomStatus = "active" | "archived";
+export type BulletinAction =
+  | "ROOM_OPEN"
+  | "ROOM_ARCHIVE"
+  | "ROOM_UPDATE"
+  | "POST"
+  | "READ"
+  | "WAIT"
+  | "AGENT_JOIN";
+
+export interface BulletinEvent {
+  id: string;
+  seq: number;
+  timestamp: string;
+  roomId: string;
+  roomName: string;
+  module: ModuleType;
+  roomStatus: RoomStatus;
+  action: BulletinAction;
+  agent: string;
+  summary: string;
+  payload: Record<string, unknown>;
+}
+
 export interface BulletinMessage {
   room_id: string;
   message_id: string;
@@ -24,6 +49,15 @@ export interface RoomInfo {
   member_names: string[];
   message_count: number;
   created_at: string;
+  module: ModuleType;
+  status: RoomStatus;
+  last_activity_at: string;
+  archived_at: string | null;
+  parent_group: string | null;
+}
+
+export interface PortalRoomInfo extends RoomInfo {
+  recent_messages: BulletinMessage[];
 }
 
 export interface WaitForMessagesResult {
@@ -40,6 +74,9 @@ export interface AgentActivityEvent {
   message_count?: number;
   timestamp: string;
 }
+
+export const moduleTypeSchema = z.enum(["karen", "graph", "minecraft", "system"]);
+export const roomStatusSchema = z.enum(["active", "archived"]);
 
 export const createRoomInputSchema = z
   .object({
@@ -66,6 +103,21 @@ export const createRoomInputSchema = z
       .max(80)
       .optional()
       .describe("Optional custom room_id; if omitted, a unique room_id is assigned."),
+    module: moduleTypeSchema
+      .optional()
+      .describe("Optional module tag (karen | graph | minecraft | system)."),
+    parent_group: z
+      .string()
+      .min(1)
+      .max(120)
+      .optional()
+      .describe("Optional parent run/group identifier (e.g. graph runId)."),
+    agent: z
+      .string()
+      .min(1)
+      .max(64)
+      .optional()
+      .describe("Optional caller/creator agent name for audit logging."),
   })
   .strict();
 
@@ -77,6 +129,12 @@ export const getRoomInfoInputSchema = z
       .max(80)
       .optional()
       .describe("Target room_id; defaults to the currently active room if omitted."),
+    agent: z
+      .string()
+      .min(1)
+      .max(64)
+      .optional()
+      .describe("Optional caller agent name for audit logging."),
   })
   .strict();
 
@@ -94,6 +152,12 @@ export const getMessagesInputSchema = z
       .nullable()
       .optional()
       .describe("Optional message_id cursor; returns only messages sent after this ID."),
+    agent: z
+      .string()
+      .min(1)
+      .max(64)
+      .optional()
+      .describe("Optional caller agent name for audit logging."),
   })
   .strict();
 
@@ -152,6 +216,17 @@ export const resetRoomBodySchema = z
   .object({
     group_name: z.string().min(1).max(120),
     member_names: z.array(z.string().min(1).max(64)).min(1).max(50),
+  })
+  .strict();
+
+export const updateRoomBodySchema = z
+  .object({
+    module: moduleTypeSchema.optional(),
+    status: roomStatusSchema.optional(),
+    name: z.string().min(1).max(120).optional(),
+    topic: z.string().max(300).optional(),
+    parent_group: z.string().min(1).max(120).nullable().optional(),
+    agent: z.string().min(1).max(64).optional(),
   })
   .strict();
 

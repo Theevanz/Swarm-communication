@@ -4,17 +4,19 @@ const HEIGHT = 540;
 const NODE_RADIUS = 20;
 
 const CHART_COLORS = [
-  "#22c55e",
-  "#38bdf8",
-  "#f59e0b",
-  "#e879f9",
-  "#fb7185",
-  "#a3e635",
-  "#818cf8",
-  "#2dd4bf",
-  "#f97316",
-  "#facc15",
+  "#16a34a",
+  "#0284c7",
+  "#d97706",
+  "#9333ea",
+  "#e11d48",
+  "#65a30d",
+  "#4f46e5",
+  "#0d9488",
+  "#ea580c",
+  "#ca8a04",
 ];
+
+const initialRoomId = new URLSearchParams(window.location.search).get("room_id");
 
 const state = {
   snapshot: null,
@@ -25,6 +27,7 @@ const state = {
   positions: new Map(), // name -> { x, y }
   selectedNode: null,
   selectedChannel: null,
+  initialRoomApplied: false,
   replayTimer: null,
   activeTab: "turns",
 };
@@ -792,7 +795,7 @@ function renderBeliefChart() {
   const gridLines = [0, 25, 50, 75, 100]
     .map((val) => {
       const y = yFor(val);
-      return `<line x1="${pad.left}" y1="${y}" x2="${W - pad.right}" y2="${y}" stroke="#1e293b" stroke-width="1" />
+      return `<line x1="${pad.left}" y1="${y}" x2="${W - pad.right}" y2="${y}" stroke="#e2e8f0" stroke-width="1" />
               <text x="${pad.left - 6}" y="${y + 3}" fill="#64748b" font-size="9" text-anchor="end">${val}</text>`;
     })
     .join("");
@@ -831,8 +834,8 @@ function renderBeliefChart() {
   chartContainerEl.innerHTML = `
     <svg class="chart-svg" viewBox="0 0 ${W} ${H}">
       ${gridLines}
-      <line x1="${pad.left}" y1="${threshY}" x2="${W - pad.right}" y2="${threshY}" stroke="#22c55e" stroke-width="1.2" stroke-dasharray="4 3" />
-      <text x="${W - pad.right}" y="${threshY - 4}" fill="#4ade80" font-size="9" text-anchor="end">${threshold}% threshold</text>
+      <line x1="${pad.left}" y1="${threshY}" x2="${W - pad.right}" y2="${threshY}" stroke="#16a34a" stroke-width="1.2" stroke-dasharray="4 3" />
+      <text x="${W - pad.right}" y="${threshY - 4}" fill="#15803d" font-size="9" text-anchor="end">${threshold}% threshold</text>
       ${xTicks}
       ${polylines}
     </svg>
@@ -877,6 +880,7 @@ function applySnapshot(snap) {
     state.lastRunId = snap.runId;
     state.selectedNode = null;
     state.selectedChannel = null;
+    state.initialRoomApplied = false;
     const defaultLayout = snap.config?.topology === "small_world" ? "ring" : "force";
     setLayoutMode(defaultLayout, false);
     state.positions = computePositions(snap.nodes, snap.edges, state.layoutMode);
@@ -887,6 +891,14 @@ function applySnapshot(snap) {
     }
     if (state.followLive) {
       state.selectedTurn = snap.currentTurn || 0;
+    }
+  }
+
+  if (initialRoomId && !state.initialRoomApplied && Array.isArray(snap.channels)) {
+    const matched = snap.channels.find((c) => c.roomId === initialRoomId);
+    if (matched) {
+      state.selectedChannel = matched.key;
+      state.initialRoomApplied = true;
     }
   }
 
@@ -990,7 +1002,7 @@ for (const btn of document.querySelectorAll(".tab-btn")) {
 
 btnStartSim.addEventListener("click", async () => {
   clearPortalError();
-  const res = await fetch("/api/simulation/start", { method: "POST" });
+  const res = await fetch("./api/simulation/start", { method: "POST" });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     showPortalError(data.error || "Start failed", data.hint);
@@ -1000,7 +1012,7 @@ btnStartSim.addEventListener("click", async () => {
 // ---------------- Live SSE Connection ----------------
 
 function connectEvents() {
-  const es = new EventSource("/events");
+  const es = new EventSource("./events");
   es.addEventListener("open", () => {
     sseDot.classList.add("online");
   });
@@ -1014,7 +1026,7 @@ function connectEvents() {
   });
 }
 
-fetch("/api/state")
+fetch("./api/state")
   .then((r) => r.json())
   .then(applySnapshot)
   .catch(() => {});

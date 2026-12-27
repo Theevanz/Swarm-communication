@@ -284,7 +284,10 @@ export class BulletinBridge {
     }
 
     if ((eventName === "room_created" || eventName === "reset") && parsed && typeof parsed === "object") {
-      const info = parsed as { room_id?: string };
+      const info = parsed as { room_id?: string; module?: string };
+      if (info.module && info.module !== "minecraft" && info.module !== "system") {
+        return;
+      }
       if (typeof info.room_id === "string" && info.room_id.trim()) {
         this.activeRoomId = info.room_id.trim();
       }
@@ -368,6 +371,14 @@ export class BulletinBridge {
     }
   }
 
+  private async tagRoomAsMinecraft(roomId: string): Promise<void> {
+    await fetch(`${this.bulletinUrl}/api/rooms/${encodeURIComponent(roomId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ module: "minecraft", agent: "minecraft-mcp-server" }),
+    }).catch(() => undefined);
+  }
+
   bindRoom(opts: {
     room_id?: string | null;
     forward_human_chat?: boolean;
@@ -376,6 +387,9 @@ export class BulletinBridge {
   }): BulletinBridgeStatus {
     if (opts.room_id !== undefined) {
       this.pinnedRoomId = opts.room_id?.trim() || null;
+      if (this.pinnedRoomId) {
+        void this.tagRoomAsMinecraft(this.pinnedRoomId);
+      }
     }
     if (opts.forward_human_chat !== undefined) {
       this.forwardHumanChatEnabled = opts.forward_human_chat;

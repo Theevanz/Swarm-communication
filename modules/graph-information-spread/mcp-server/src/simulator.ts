@@ -982,6 +982,11 @@ export class SimulationManager {
     });
     this.unsubscribeBus?.();
     this.unsubscribeBus = null;
+    for (const ch of this.channels.values()) {
+      if (ch.roomId) {
+        void this.bus.archiveRoom?.(ch.roomId);
+      }
+    }
     this.broadcastState();
     this.resolveAllWaiters((agentName) => this.completedPayload(agentName, reason));
   }
@@ -1049,6 +1054,8 @@ export class SimulationManager {
       name: `${ch.from} ${ch.directed ? "→" : "↔"} ${ch.to}`,
       topic: this.simConfig?.seedInformation ?? "",
       member_names: [ch.from, ch.to],
+      module: "graph",
+      ...(this.runId ? { parent_group: this.runId } : {}),
     });
     ch.roomId = roomId;
     ch.state = "persuading";

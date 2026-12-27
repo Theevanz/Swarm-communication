@@ -365,6 +365,7 @@ export class SimulationOrchestrator {
 
     if (input.room_id?.trim()) {
       this.currentRoomId = input.room_id.trim();
+      void this.mcpClient.tagRoomModule(this.currentRoomId, "karen");
     } else if (input.create_mcp_room !== false && input.reset_mcp_room !== false) {
       const memberNames = this.agents.map((a) => a.card.name);
       this.pendingInternalRoomCreates += 1;
@@ -389,6 +390,9 @@ export class SimulationOrchestrator {
   handleExternalRoomCreated(info: GroupChatInfo): void {
     if (this.pendingInternalRoomCreates > 0) {
       this.pendingInternalRoomCreates -= 1;
+      return;
+    }
+    if (info.module && info.module !== "karen" && info.module !== "system") {
       return;
     }
 
@@ -918,6 +922,9 @@ export class SimulationOrchestrator {
           this.setAgentStatus(agent, "IDLE", this.getRestoredIdlePreview(agent));
         }
       }
+      if (this.currentRoomId) {
+        void this.mcpClient.archiveRoom(this.currentRoomId);
+      }
     }
 
     if (this.karensMetrics.length > 1) {
@@ -1351,6 +1358,9 @@ export class SimulationOrchestrator {
       this.karenMetrics.simulation_status = "completed";
       this.karenMetrics.end_reason = this.endReason;
       this.broadcastKarenMetrics();
+      if (this.currentRoomId) {
+        void this.mcpClient.archiveRoom(this.currentRoomId);
+      }
       return true;
     }
 
@@ -1360,6 +1370,9 @@ export class SimulationOrchestrator {
       this.karenMetrics.simulation_status = "completed";
       this.karenMetrics.end_reason = "max_messages_reached";
       this.broadcastKarenMetrics();
+      if (this.currentRoomId) {
+        void this.mcpClient.archiveRoom(this.currentRoomId);
+      }
       return true;
     }
 

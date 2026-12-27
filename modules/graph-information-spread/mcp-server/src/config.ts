@@ -29,7 +29,7 @@ export function loadConfig(): ServerConfig {
   return {
     port,
     host,
-    logDir: resolveDir(process.env.LOG_DIR, "./logs"),
+    logDir: resolveDir(process.env.LOG_DIR, "../../../logs/modules/graph"),
     webDir: resolveDir(process.env.WEB_DIR, "../web"),
     bulletinUrl: (process.env.BULLETIN_MCP_URL?.trim() || "http://127.0.0.1:3000").replace(/\/+$/, ""),
   };

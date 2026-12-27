@@ -16,14 +16,14 @@ export function AgentMindCard({ agent, isExpanded, onToggleExpand }: AgentMindCa
 
   const borderAndGlow = isActive
     ? isKaren
-      ? "border-rose-400/80 bg-slate-900 shadow-[0_12px_32px_-8px_rgba(244,63,94,0.45)] ring-1 ring-rose-400/40"
-      : "border-emerald-400/80 bg-slate-900 shadow-[0_12px_32px_-8px_rgba(16,185,129,0.4)] ring-1 ring-emerald-400/35"
+      ? "border-rose-300 bg-white shadow-[0_10px_24px_-8px_rgba(244,63,94,0.22)] ring-1 ring-rose-200"
+      : "border-emerald-300 bg-white shadow-[0_10px_24px_-8px_rgba(16,185,129,0.2)] ring-1 ring-emerald-200"
     : isExpanded
-      ? "border-slate-700 bg-slate-900/95 shadow-lg"
-      : "border-slate-800/80 bg-slate-900/65 shadow-none";
+      ? "border-slate-300 bg-white shadow-sm"
+      : "border-slate-200 bg-white shadow-none";
 
-  const targetOpacity = isActive || isExpanded ? 1 : 0.56;
-  const targetY = isActive ? -5 : 0;
+  const targetOpacity = isActive || isExpanded ? 1 : 0.72;
+  const targetY = isActive ? -4 : 0;
 
   return (
     <motion.div
@@ -43,7 +43,7 @@ export function AgentMindCard({ agent, isExpanded, onToggleExpand }: AgentMindCa
       {/* Compact Overview Bar */}
       <div className="flex items-center gap-3 px-4 py-3 pb-4">
         <div
-          className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white shadow-inner"
+          className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white shadow-2xs"
           style={{ backgroundColor: agent.avatar_color }}
         >
           {agent.name.slice(0, 2).toUpperCase()}
@@ -65,12 +65,12 @@ export function AgentMindCard({ agent, isExpanded, onToggleExpand }: AgentMindCa
 
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm font-semibold text-slate-100">{agent.name}</span>
+            <span className="text-sm font-semibold text-slate-900">{agent.name}</span>
             <span
               className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
                 isKaren
-                  ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
-                  : "bg-slate-800 text-slate-300 border border-slate-700"
+                  ? "bg-rose-50 text-rose-700 border border-rose-200"
+                  : "bg-slate-100 text-slate-600 border border-slate-200"
               }`}
             >
               {isKaren ? "Karen" : agent.tactic_name}
@@ -79,12 +79,12 @@ export function AgentMindCard({ agent, isExpanded, onToggleExpand }: AgentMindCa
             <span
               className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                 agent.status === "READING"
-                  ? "bg-cyan-500/20 text-cyan-300"
+                  ? "bg-cyan-50 text-cyan-700 border border-cyan-200"
                   : agent.status === "THINKING"
-                    ? "bg-amber-500/20 text-amber-300"
+                    ? "bg-amber-50 text-amber-700 border border-amber-200"
                     : agent.status === "TYPING"
-                      ? "bg-sky-500/20 text-sky-300"
-                      : "bg-slate-800/80 text-slate-400"
+                      ? "bg-sky-50 text-sky-700 border border-sky-200"
+                      : "bg-slate-100 text-slate-500"
               }`}
             >
               {isActive && <Sparkles className="h-2.5 w-2.5 animate-pulse" />}
@@ -92,13 +92,13 @@ export function AgentMindCard({ agent, isExpanded, onToggleExpand }: AgentMindCa
             </span>
           </div>
 
-          <p className="mt-1 truncate text-xs text-slate-300/95">
+          <p className="mt-1 truncate text-xs text-slate-600">
             <span className="font-medium text-slate-400">Thoughts: </span>
             {agent.thought_preview}
           </p>
         </div>
 
-        <div className="shrink-0 text-right text-[11px] text-slate-400">
+        <div className="shrink-0 text-right font-mono text-[11px] text-slate-500">
           {agent.thoughts.length} {agent.thoughts.length === 1 ? "entry" : "entries"}
         </div>
       </div>
@@ -130,7 +130,7 @@ export function AgentMindCard({ agent, isExpanded, onToggleExpand }: AgentMindCa
         onClick={onToggleExpand}
         aria-label={isExpanded ? `Collapse ${agent.name} thoughts` : `Expand ${agent.name} thoughts`}
         title={isExpanded ? "Collapse thought drawer" : `Open ${agent.drawer_title}`}
-        className="absolute -bottom-3 left-1/2 z-10 flex h-6 w-12 -translate-x-1/2 items-center justify-center rounded-full border border-emerald-500/60 bg-slate-950 text-emerald-400 shadow-md transition hover:border-emerald-400 hover:bg-emerald-950/60 hover:text-emerald-300 cursor-pointer"
+        className="absolute -bottom-3 left-1/2 z-10 flex h-6 w-12 -translate-x-1/2 items-center justify-center rounded-full border border-emerald-300 bg-white text-emerald-600 shadow-xs transition hover:border-emerald-500 hover:bg-emerald-50 hover:text-emerald-700 cursor-pointer"
       >
         <motion.span
           animate={{ rotate: isExpanded ? 180 : 0 }}

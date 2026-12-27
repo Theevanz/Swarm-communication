@@ -10,6 +10,8 @@ export interface GroupChatInfo {
   member_names: string[];
   message_count: number;
   created_at?: string;
+  module?: string;
+  status?: string;
 }
 
 /**
@@ -83,11 +85,28 @@ export class GroupChatMcpClient {
     const args: Record<string, unknown> = {
       name: groupName,
       member_names: memberNames,
+      module: "karen",
     };
     if (roomId) {
       args.room_id = roomId;
     }
     return this.callWithRetry<GroupChatInfo>("create_room", args);
+  }
+
+  async tagRoomModule(roomId: string, module = "karen"): Promise<void> {
+    await fetch(`${this.baseUrl}/api/rooms/${encodeURIComponent(roomId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ module, agent: "calm-karen-down" }),
+    }).catch(() => {});
+  }
+
+  async archiveRoom(roomId: string): Promise<void> {
+    await fetch(`${this.baseUrl}/api/rooms/${encodeURIComponent(roomId)}/archive`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent: "calm-karen-down" }),
+    }).catch(() => {});
   }
 
   async listRooms(): Promise<GroupChatInfo[]> {

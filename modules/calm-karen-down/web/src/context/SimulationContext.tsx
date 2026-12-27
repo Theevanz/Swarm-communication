@@ -3,6 +3,7 @@ import type {
   SessionSnapshot,
   TelemetryEvent,
 } from "../types/simulation";
+import { apiUrl, wsUrl } from "../utils/basePath";
 
 interface SimulationContextValue {
   snapshot: SessionSnapshot | null;
@@ -135,7 +136,7 @@ export function SimulationProvider({ children }: { children: React.ReactNode }) 
   }, []);
 
   useEffect(() => {
-    fetch("/api/state")
+    fetch(apiUrl("api/state"))
       .then((r) => r.json())
       .then((snap: SessionSnapshot) => setSnapshot(snap))
       .catch(() => {});
@@ -146,8 +147,7 @@ export function SimulationProvider({ children }: { children: React.ReactNode }) 
     let retryTimer: number | undefined;
 
     const connectWs = () => {
-      const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+      const ws = new WebSocket(wsUrl("ws"));
       wsRef.current = ws;
 
       ws.onopen = () => {
@@ -209,7 +209,7 @@ export function SimulationProvider({ children }: { children: React.ReactNode }) 
 
   const sendHumanMessage = useCallback(
     async (text: string, replyToMessageId?: string | null) => {
-      await callAction("/api/chat/human", {
+      await callAction(apiUrl("api/chat/human"), {
         text,
         reply_to_message_id: replyToMessageId ?? null,
       });

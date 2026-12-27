@@ -6,9 +6,14 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { WebSocket } from "ws";
-import { app as mcpApp } from "../../../../core/bulletin-mcp/src/index.js";
 import { createOrchestratorServer } from "../src/index.js";
 import type { TelemetryEvent } from "../src/types.js";
+
+const mcpLogDir = fs.mkdtempSync(path.join(os.tmpdir(), "ckd-bulletin-log-"));
+process.env.BULLETIN_LOG_DIR = mcpLogDir;
+process.env.BULLETIN_LOG_FILE = path.join(mcpLogDir, "events.jsonl");
+process.env.BULLETIN_HYDRATE_LOG = "0";
+const { app: mcpApp } = await import("../../../../core/bulletin-mcp/src/index.js");
 
 async function run(): Promise<void> {
   // 1. Start isolated MCP server on ephemeral port
@@ -589,6 +594,7 @@ async function run(): Promise<void> {
     await handle.close();
     mcpHttp.close();
     fs.rmSync(inboxDir, { recursive: true, force: true });
+    fs.rmSync(mcpLogDir, { recursive: true, force: true });
   }
 }
 

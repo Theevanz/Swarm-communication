@@ -1,8 +1,18 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { app } from "../src/index.js";
+
+const tmpLogDir = fs.mkdtempSync(path.join(os.tmpdir(), "bulletin-smoke-log-"));
+const tmpLogFile = path.join(tmpLogDir, "events.jsonl");
+process.env.BULLETIN_LOG_DIR = tmpLogDir;
+process.env.BULLETIN_LOG_FILE = tmpLogFile;
+process.env.BULLETIN_HYDRATE_LOG = "0";
+
+const { app } = await import("../src/index.js");
 
 const FORBIDDEN_PRIVATE_KEYS = [
   "thought",
@@ -319,11 +329,74 @@ async function run(): Promise<void> {
       );
     }
 
+    // 9. Verify Portal Read/Stream API, Room Archiving & JSONL Event Log
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const apiRoomsRes = await fetch(`${baseUrl}/api/rooms`);
+    assert.equal(apiRoomsRes.status, 200);
+    const apiRooms = (await apiRoomsRes.json()) as {
+      rooms: Array<{ room_id: string; module: string; status: string; message_count: number }>;
+    };
+    const r1Meta = apiRooms.rooms.find((r) => r.room_id === room1.room_id);
+    const r2Meta = apiRooms.rooms.find((r) => r.room_id === room2.room_id);
+    assert.ok(r1Meta && r1Meta.module === "karen" && r1Meta.status === "active");
+    assert.ok(r2Meta && r2Meta.module === "minecraft" && r2Meta.status === "active");
+
+    const archiveRes = await fetch(`${baseUrl}/api/rooms/${encodeURIComponent(room2.room_id)}/archive`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent: "smoke-test" }),
+    });
+    assert.equal(archiveRes.status, 200);
+    const archivedInfo = (await archiveRes.json()) as { status: string; archived_at: string | null };
+    assert.equal(archivedInfo.status, "archived");
+    assert.ok(archivedInfo.archived_at);
+
+    const eventsRes = await fetch(`${baseUrl}/api/events?roomId=${encodeURIComponent(room2.room_id)}`);
+    assert.equal(eventsRes.status, 200);
+    const eventsJson = (await eventsRes.json()) as {
+      total: number;
+      events: Array<{
+        id: string;
+        timestamp: string;
+        roomId: string;
+        module: string;
+        roomStatus: string;
+        action: string;
+        agent: string;
+        summary: string;
+        payload: Record<string, unknown>;
+      }>;
+    };
+    assert.ok(eventsJson.total >= 4);
+    assert.ok(eventsJson.events.some((e) => e.action === "ROOM_OPEN"));
+    assert.ok(eventsJson.events.some((e) => e.action === "POST"));
+    assert.ok(eventsJson.events.some((e) => e.action === "READ"));
+    assert.ok(eventsJson.events.some((e) => e.action === "ROOM_ARCHIVE"));
+
+    const exportRes = await fetch(`${baseUrl}/api/export?roomId=${encodeURIComponent(room2.room_id)}`);
+    assert.equal(exportRes.status, 200);
+    const exportText = await exportRes.text();
+    const exportedLines = exportText.trim().split("\n").map((l) => JSON.parse(l));
+    assert.ok(exportedLines.length >= 4);
+
+    assert.ok(fs.existsSync(tmpLogFile), "JSONL log file must exist on disk");
+    const diskLines = fs.readFileSync(tmpLogFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    assert.ok(diskLines.length >= exportedLines.length);
+
+    const mcRoomDir = path.join(tmpLogDir, "rooms", "minecraft");
+    assert.ok(fs.existsSync(mcRoomDir), "Per-module room log directory must exist");
+    const mcRoomFiles = fs.readdirSync(mcRoomDir).filter((f) => f.endsWith(".jsonl"));
+    assert.ok(
+      mcRoomFiles.some((f) => f.includes(room2.room_id)),
+      `Expected per-room JSONL log for ${room2.room_id} in ${mcRoomDir}`
+    );
+
     console.log("bulletin-mcp smoke-test PASSED");
   } finally {
     await clientA.close().catch(() => {});
     await clientB.close().catch(() => {});
     server.close();
+    fs.rmSync(tmpLogDir, { recursive: true, force: true });
   }
 }
 

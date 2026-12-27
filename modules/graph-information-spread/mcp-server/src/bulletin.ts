@@ -24,7 +24,15 @@ export interface BulletinRoom {
  */
 export interface BulletinBus {
   ping(): Promise<void>;
-  createRoom(opts: { room_id: string; name: string; topic: string; member_names: string[] }): Promise<BulletinRoom>;
+  createRoom(opts: {
+    room_id: string;
+    name: string;
+    topic: string;
+    member_names: string[];
+    module?: string;
+    parent_group?: string;
+  }): Promise<BulletinRoom>;
+  archiveRoom?(roomId: string): Promise<void>;
   getMessages(roomId: string): Promise<BulletinMessage[]>;
   postMessage(roomId: string, sender: string, text: string, replyTo?: string | null): Promise<BulletinMessage>;
   /** Optional live feed of every public post on the bulletin. Returns an unsubscribe function. */
@@ -86,8 +94,26 @@ export class HttpBulletinBus implements BulletinBus {
     if (!res.ok) throw new Error(`Core bulletin-mcp health check failed with HTTP ${res.status}`);
   }
 
-  createRoom(opts: { room_id: string; name: string; topic: string; member_names: string[] }): Promise<BulletinRoom> {
-    return this.call<BulletinRoom>("create_room", opts);
+  createRoom(opts: {
+    room_id: string;
+    name: string;
+    topic: string;
+    member_names: string[];
+    module?: string;
+    parent_group?: string;
+  }): Promise<BulletinRoom> {
+    return this.call<BulletinRoom>("create_room", {
+      ...opts,
+      module: opts.module ?? "graph",
+    });
+  }
+
+  async archiveRoom(roomId: string): Promise<void> {
+    await fetch(`${this.baseUrl}/api/rooms/${encodeURIComponent(roomId)}/archive`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent: "graph-information-spread" }),
+    }).catch(() => {});
   }
 
   getMessages(roomId: string): Promise<BulletinMessage[]> {

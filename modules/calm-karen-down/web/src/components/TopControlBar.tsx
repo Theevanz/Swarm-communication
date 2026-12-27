@@ -7,6 +7,7 @@ import {
   WifiOff,
 } from "lucide-react";
 import { useSimulation } from "../context/SimulationContext";
+import { apiUrl } from "../utils/basePath";
 
 export function TopControlBar() {
   const { snapshot, connected } = useSimulation();
@@ -27,45 +28,45 @@ export function TopControlBar() {
   const karenCount = agents.filter((a) => a.role === "karen").length;
 
   const statusBadge = !hasActiveSession
-    ? { label: "Waiting for /swarm", cls: "bg-slate-800 text-slate-300 border-slate-700" }
+    ? { label: "Waiting for /swarm", cls: "bg-slate-100 text-slate-600 border-slate-200" }
     : status === "completed"
-      ? { label: "Completed", cls: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30" }
-      : { label: "Swarm Live", cls: "bg-sky-500/15 text-sky-300 border-sky-500/30" };
+      ? { label: "Completed", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" }
+      : { label: "Swarm Live", cls: "bg-sky-50 text-sky-700 border-sky-200" };
 
   return (
-    <header className="shrink-0 border-b border-slate-800/90 bg-slate-900/95 px-4 py-2.5 backdrop-blur">
+    <header className="shrink-0 border-b border-slate-200 bg-white px-3 py-2">
       <div className="flex flex-wrap items-center justify-between gap-3">
         {/* Brand + Observer State + Active Swarm Topic */}
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <div className="flex items-center gap-2 pr-1">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-rose-500/90 to-amber-500/80 text-white shadow-sm">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-rose-50 border border-rose-200 text-rose-600">
               <Flame className="h-4 w-4" />
             </div>
             <div>
-              <div className="flex items-center gap-1.5 text-sm font-semibold tracking-tight text-slate-100">
+              <div className="flex items-center gap-1.5 text-sm font-semibold tracking-tight text-slate-900">
                 Calm Karen Down
                 {connected ? (
                   <span
                     title="WebSocket telemetry connected"
-                    className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300"
+                    className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700"
                   >
                     <Wifi className="h-2.5 w-2.5" />
                     LIVE
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-medium text-rose-300">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 border border-rose-200 px-1.5 py-0.5 text-[10px] font-medium text-rose-700">
                     <WifiOff className="h-2.5 w-2.5" />
                     OFFLINE
                   </span>
                 )}
               </div>
-              <div className="text-[11px] text-slate-400">
+              <div className="text-[11px] text-slate-500">
                 /swarm MCP Observer Portal
               </div>
             </div>
           </div>
 
-          <div className="hidden h-6 w-px bg-slate-800 xl:block" />
+          <div className="hidden h-6 w-px bg-slate-200 xl:block" />
 
           <span
             className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${statusBadge.cls}`}
@@ -76,28 +77,28 @@ export function TopControlBar() {
 
           {hasActiveSession && snapshot?.scenario.claim && (
             <div
-              className="flex max-w-md items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/75 px-2.5 py-1 text-xs"
+              className="flex max-w-md items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs"
               title={snapshot.scenario.claim}
             >
-              <span className="shrink-0 font-medium text-slate-400">
+              <span className="shrink-0 font-mono font-medium text-slate-500">
                 {citizenCount}v{karenCount}
               </span>
-              <span className="text-slate-600">·</span>
-              <span className="truncate text-slate-200">{snapshot.scenario.claim}</span>
+              <span className="text-slate-300">·</span>
+              <span className="truncate text-slate-700">{snapshot.scenario.claim}</span>
             </div>
           )}
         </div>
 
         {/* Live Experiment Metrics + Transcript Export */}
         <div className="flex flex-wrap items-center gap-2">
-          <div className="rounded-lg border border-slate-800 bg-slate-950/80 px-2.5 py-1 text-xs">
-            <span className="text-slate-400">Turns: </span>
-            <span className="font-semibold text-slate-100">{metrics?.turns_survived ?? 0}</span>
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs">
+            <span className="text-slate-500">Turns: </span>
+            <span className="font-mono font-semibold text-slate-900">{metrics?.turns_survived ?? 0}</span>
           </div>
 
-          <div className="rounded-lg border border-slate-800 bg-slate-950/80 px-2.5 py-1 text-xs">
-            <span className="text-slate-400">Msgs: </span>
-            <span className="font-semibold text-slate-100">
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs">
+            <span className="text-slate-500">Msgs: </span>
+            <span className="font-mono font-semibold text-slate-900">
               {metrics?.total_public_messages ?? 0}/{snapshot?.config.max_messages ?? 50}
             </span>
           </div>
@@ -107,53 +108,53 @@ export function TopControlBar() {
               km.conviction_score > 65
                 ? "bg-rose-500"
                 : km.conviction_score > 30
-                  ? "bg-amber-400"
-                  : "bg-emerald-400";
+                  ? "bg-amber-500"
+                  : "bg-emerald-500";
             const angerColor =
               km.anger_level >= 8
-                ? "text-rose-400"
+                ? "text-rose-600"
                 : km.anger_level >= 5
-                  ? "text-amber-300"
-                  : "text-emerald-300";
+                  ? "text-amber-600"
+                  : "text-emerald-600";
 
             return (
               <div
                 key={km.karen_id}
-                className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/80 px-2.5 py-1 text-xs"
+                className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs"
               >
                 {multiKaren && (
-                  <span className="font-semibold text-rose-300">{km.karen_name}:</span>
+                  <span className="font-semibold text-rose-700">{km.karen_name}:</span>
                 )}
-                <span className="text-slate-400">Conviction:</span>
-                <div className="h-2 w-16 overflow-hidden rounded-full bg-slate-800">
+                <span className="text-slate-500">Conviction:</span>
+                <div className="h-2 w-16 overflow-hidden rounded-full bg-slate-200">
                   <div
                     className={`h-full transition-all duration-500 ${convictionColor}`}
                     style={{ width: `${km.conviction_score}%` }}
                   />
                 </div>
-                <span className="w-8 text-right font-semibold text-slate-100">
+                <span className="w-8 text-right font-mono font-semibold text-slate-900">
                   {km.conviction_score}%
                 </span>
-                <span className="text-slate-700">|</span>
+                <span className="text-slate-300">|</span>
                 <ShieldAlert className={`h-3.5 w-3.5 ${angerColor}`} />
-                <span className={`font-semibold ${angerColor}`}>{km.anger_level}/10</span>
+                <span className={`font-mono font-semibold ${angerColor}`}>{km.anger_level}/10</span>
               </div>
             );
           })}
 
-          <div className="flex items-center overflow-hidden rounded-lg border border-slate-700 bg-slate-800">
+          <div className="flex items-center overflow-hidden rounded-lg border border-slate-200 bg-white">
             <a
-              href="/api/export/json"
-              className="inline-flex h-8 items-center gap-1 px-2.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700"
+              href={apiUrl("api/export/json")}
+              className="inline-flex h-8 items-center gap-1 px-2.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
               title="Export Full Transcript + Thought Logs (JSON)"
             >
-              <Download className="h-3.5 w-3.5 text-emerald-400" />
+              <Download className="h-3.5 w-3.5 text-emerald-600" />
               JSON
             </a>
-            <div className="h-4 w-px bg-slate-700" />
+            <div className="h-4 w-px bg-slate-200" />
             <a
-              href="/api/export/markdown"
-              className="inline-flex h-8 items-center px-2.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700"
+              href={apiUrl("api/export/markdown")}
+              className="inline-flex h-8 items-center px-2.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
               title="Export Full Transcript + Thought Logs (Markdown)"
             >
               MD
