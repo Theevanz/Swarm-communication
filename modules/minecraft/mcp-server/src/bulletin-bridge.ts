@@ -1,6 +1,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { ServerConfig } from "./config.js";
+import type { MinecraftRoomLogger } from "./room-logger.js";
 
 export interface BulletinMessage {
   room_id: string;
@@ -104,6 +105,7 @@ export function chunkBulletinChat(
 export class BulletinBridge {
   private readonly bulletinUrl: string;
   private readonly onMirrorMessage: (msg: BulletinMessage, chatPrefix: string) => Promise<void> | void;
+  private readonly roomLogger?: MinecraftRoomLogger;
 
   private pinnedRoomId: string | null;
   private activeRoomId: string | null = null;
@@ -122,10 +124,12 @@ export class BulletinBridge {
 
   constructor(
     config: ServerConfig,
-    onMirrorMessage: (msg: BulletinMessage, chatPrefix: string) => Promise<void> | void
+    onMirrorMessage: (msg: BulletinMessage, chatPrefix: string) => Promise<void> | void,
+    roomLogger?: MinecraftRoomLogger
   ) {
     this.bulletinUrl = config.bulletinUrl.replace(/\/+$/, "");
     this.onMirrorMessage = onMirrorMessage;
+    this.roomLogger = roomLogger;
     this.pinnedRoomId = config.bulletinRoomId ?? null;
     this.forwardHumanChatEnabled = config.forwardHumanChat;
     this.mirrorToChatEnabled = config.mirrorBulletinToChat;
@@ -319,6 +323,20 @@ export class BulletinBridge {
 
       try {
         await this.onMirrorMessage(msg, this.chatPrefix);
+        this.roomLogger?.logEvent({
+          room_id: msg.room_id,
+          source: "minecraft",
+          category: "communication",
+          event: "mc_chat_mirrored",
+          agent: msg.sender,
+          summary: `Mirrored ${msg.sender} to MC chat: ${msg.text.slice(0, 100)}`,
+          data: {
+            message_id: msg.message_id,
+            sender: msg.sender,
+            text: msg.text,
+            chat_prefix: this.chatPrefix,
+          },
+        });
       } catch (err) {
         console.warn(
           `[bulletin-bridge] Failed to mirror message ${msg.message_id}: ${
@@ -361,6 +379,20 @@ export class BulletinBridge {
         sender: event.username.trim(),
         text,
         ...(targetRoomId ? { room_id: targetRoomId } : {}),
+      });
+      this.roomLogger?.logEvent({
+        room_id: targetRoomId ?? "default",
+        source: "minecraft",
+        category: "communication",
+        event: "mc_human_chat_forwarded",
+        agent: null,
+        summary: `Forwarded MC ${event.whisper ? "whisper" : "chat"} from ${event.username.trim()}: ${cleanMsg.slice(0, 100)}`,
+        data: {
+          username: event.username.trim(),
+          message: cleanMsg,
+          whisper: event.whisper,
+          target_bot: event.targetBot,
+        },
       });
     } catch (err) {
       console.warn(

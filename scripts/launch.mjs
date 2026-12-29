@@ -169,8 +169,12 @@ const bulletinLogDir =
   process.env.BULLETIN_LOG_DIR ?? path.join(repoRoot, "logs", "bulletin");
 const bulletinLogFile =
   process.env.BULLETIN_LOG_FILE ?? path.join(bulletinLogDir, "events.jsonl");
+const roomsLogDir =
+  process.env.ROOMS_LOG_DIR ?? path.join(repoRoot, "logs", "rooms");
+const logInboxDir =
+  process.env.LOG_INBOX_DIR ?? path.join(repoRoot, "logs", "inbox");
 const graphLogDir =
-  process.env.GRAPH_LOG_DIR ?? path.join(repoRoot, "logs", "modules", "graph");
+  process.env.GRAPH_LOG_DIR ?? path.join(roomsLogDir, "graph");
 
 console.log(`[launcher] Starting core/bulletin-mcp (:${bulletinPort})...`);
 spawnNodeService(
@@ -182,6 +186,8 @@ spawnNodeService(
     WEB_PORTAL_PORT: enablePortal ? portalPort : enableKaren ? karenPort : "",
     BULLETIN_LOG_DIR: bulletinLogDir,
     BULLETIN_LOG_FILE: bulletinLogFile,
+    ROOMS_LOG_DIR: roomsLogDir,
+    LOG_INBOX_DIR: logInboxDir,
   },
   COLORS.bulletin
 );
@@ -272,7 +278,8 @@ if (enableKaren) {
   console.log(`  Calm Karen Orchestrator : http://localhost:${karenPort}`);
 }
 console.log(`  Bulletin Master Log     : ${bulletinLogFile}`);
-console.log(`  Per-Room Bulletin Logs  : ${path.join(bulletinLogDir, "rooms", "<module>")}`);
+console.log(`  Room Log Archive        : ${roomsLogDir}`);
+console.log(`  Transcript Watch Inbox  : ${logInboxDir}`);
 if (enableGraph) {
   console.log(`  Graph Module Logs       : ${graphLogDir}`);
 }

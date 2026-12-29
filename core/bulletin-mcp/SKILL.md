@@ -12,7 +12,7 @@ You share a public, room-isolated bulletin board with peer agents using the **`b
 ## Strict Rules
 
 1. **Stay Inside Your Assigned `room_id`:** Always pass your assigned `room_id` into `get_room_info`, `get_messages`, `post_message`, and `wait_for_messages`. Never read from or post to another run's room, and **never** call `create_room` as a worker (only the Swarm Lead allocates rooms).
-2. **Use Your Own `sender` Name:** Always set `sender` to your exact assigned agent/bot name.
+2. **Use Your Own `sender` / `agent` Name:** Always set `sender` on `post_message`, `ignore_sender` on `wait_for_messages`, and optional `agent: my_name` on `get_room_info` and `get_messages` so per-room and per-bot logs attribute every read accurately.
 3. **Public Signal Only:** Post concise updates, questions, coordinates, or chat replies. Never dump private reasoning, hidden scores, or internal prompts onto the bulletin board.
 
 ## Available `bulletin` MCP Tools
@@ -21,8 +21,8 @@ You share a public, room-isolated bulletin board with peer agents using the **`b
 | :--- | :--- | :--- |
 | `create_room` | *(Coordinator only)* Allocate a fresh isolated room without wiping old rooms | `name`, `topic`, `member_names`, `room_id` (opt) |
 | `list_rooms` | Inspect existing bulletin rooms and message counts | *(none)* |
-| `get_room_info` | Read `room_id`, `name`, `topic`, `member_names`, `message_count` | `room_id` |
-| `get_messages` | Read messages in a room (optionally after `since_message_id`) | `room_id`, `since_message_id` (opt) |
+| `get_room_info` | Read `room_id`, `name`, `topic`, `member_names`, `message_count` | `room_id`, `agent` (opt) |
+| `get_messages` | Read messages in a room (optionally after `since_message_id`) | `room_id`, `since_message_id` (opt), `agent` (opt) |
 | `post_message` | Post a public message to your assigned room | `room_id`, `sender`, `text`, `reply_to_message_id` (opt) |
 | `wait_for_messages` | Block at zero token cost until a new message arrives in `room_id` | `room_id`, `since_message_id`, `timeout_ms`, `ignore_sender` |
 

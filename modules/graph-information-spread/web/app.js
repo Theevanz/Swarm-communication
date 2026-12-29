@@ -16,7 +16,21 @@ const CHART_COLORS = [
   "#ca8a04",
 ];
 
-const initialRoomId = new URLSearchParams(window.location.search).get("room_id");
+const urlParams = new URLSearchParams(window.location.search);
+const initialRoomId = urlParams.get("room_id");
+const embedMode = urlParams.get("embed") === "1";
+const replayKey = urlParams.get("replay");
+const isReplayMode = Boolean(replayKey);
+
+if (embedMode) {
+  document.body.classList.add("embed");
+}
+if (isReplayMode) {
+  document.body.classList.add("replay-mode");
+}
+if (urlParams.get("presenter") === "1") {
+  document.documentElement.classList.add("presenter-mode");
+}
 
 const state = {
   snapshot: null,
@@ -50,7 +64,25 @@ const turnPillsEl = document.getElementById("turn-pills");
 const turnsListEl = document.getElementById("turns-list");
 const chartContainerEl = document.getElementById("chart-container");
 const chkFollowLive = document.getElementById("chk-follow-live");
+const followLiveLabel = document.getElementById("follow-live-label");
+const replayBadgeEl = document.getElementById("replay-badge");
+const btnDownloadJsonl = document.getElementById("btn-download-jsonl");
 const btnStartSim = document.getElementById("btn-start-sim");
+const embedConvincedPill = document.getElementById("embed-convinced-pill");
+const embedStartBtn = document.getElementById("embed-start-btn");
+const legendHintEl = document.getElementById("legend-hint");
+if (embedMode && legendHintEl) {
+  legendHintEl.textContent = "Drag nodes • Click node = Private Mind • Click edge = Filter Bulletin";
+}
+if (isReplayMode) {
+  state.followLive = false;
+  if (chkFollowLive) chkFollowLive.checked = false;
+  if (followLiveLabel) followLiveLabel.style.display = "none";
+  if (replayBadgeEl) replayBadgeEl.style.display = "inline-flex";
+  if (btnDownloadJsonl && replayKey) {
+    btnDownloadJsonl.href = `/api/bulletin/rooms/${encodeURIComponent(replayKey)}/logs/full_log.jsonl`;
+  }
+}
 const portalErrorEl = document.getElementById("portal-error");
 const portalErrorTextEl = document.getElementById("portal-error-text");
 
@@ -276,6 +308,18 @@ function selectChannel(channelKey) {
   renderGraph();
   renderInspector();
   renderChannelInspector();
+  if (embedMode && window.parent !== window) {
+    const ch = (state.snapshot?.channels || []).find((c) => c.key === state.selectedChannel);
+    window.parent.postMessage(
+      {
+        type: "graph_channel_selected",
+        roomId: ch?.roomId ?? null,
+        channelKey: ch?.key ?? null,
+        label: ch ? `${ch.from} ${ch.directed ? "→" : "↔"} ${ch.to}` : null,
+      },
+      "*"
+    );
+  }
 }
 
 function updateHeaderStats(snap) {
@@ -289,6 +333,8 @@ function updateHeaderStats(snap) {
     statPath.textContent = "—";
     statClustering.textContent = "—";
     btnStartSim.style.display = "none";
+    if (embedConvincedPill) embedConvincedPill.textContent = "Convinced 0/0";
+    if (embedStartBtn) embedStartBtn.style.display = "none";
     return;
   }
 
@@ -300,6 +346,9 @@ function updateHeaderStats(snap) {
   const viewedTurn = state.selectedTurn || snap.currentTurn;
   const informedAtViewed = snap.nodes.filter((n) => isNodeInformedAtTurn(n, viewedTurn)).length;
   statInformed.textContent = `${informedAtViewed} / ${snap.stats.totalAgents}`;
+  if (embedConvincedPill) {
+    embedConvincedPill.textContent = `Convinced ${informedAtViewed}/${snap.stats.totalAgents}`;
+  }
 
   const phaseTag = viewedTurn === snap.currentTurn && snap.phase ? ` · ${snap.phase}` : "";
   statTurn.textContent = `T${viewedTurn}${phaseTag} / ${snap.config?.maxTurns ?? 20}`;
@@ -311,7 +360,9 @@ function updateHeaderStats(snap) {
   statClustering.textContent =
     snap.metrics?.clusteringCoefficient !== undefined ? String(snap.metrics.clusteringCoefficient) : "—";
 
-  btnStartSim.style.display = snap.status === "waiting_for_agents" ? "inline-flex" : "none";
+  const showStart = !isReplayMode && snap.status === "waiting_for_agents";
+  btnStartSim.style.display = showStart ? "inline-flex" : "none";
+  if (embedStartBtn) embedStartBtn.style.display = showStart ? "inline-flex" : "none";
 }
 
 function renderGraph() {
@@ -587,6 +638,10 @@ function renderInspector() {
 }
 
 function renderChannelInspector() {
+  if (embedMode) {
+    channelEl.style.display = "none";
+    return;
+  }
   const snap = state.snapshot;
   if (!snap || !state.selectedChannel) {
     channelEl.style.display = "none";
@@ -861,14 +916,70 @@ function selectTurn(turnNum) {
   renderInspector();
   renderChannelInspector();
   renderTurnsPanel();
+
+  if (embedMode && window.parent !== window) {
+    window.parent.postMessage(
+      {
+        type: "graph_turn_changed",
+        turn: state.selectedTurn,
+        maxTurn: maxT,
+        replayMode: isReplayMode,
+        isReplaying: Boolean(state.replayTimer),
+      },
+      "*"
+    );
+  }
 }
 
-function stopReplay() {
+function stopReplay(notifyParent = true) {
+  const wasPlaying = Boolean(state.replayTimer);
   if (state.replayTimer) {
     clearInterval(state.replayTimer);
     state.replayTimer = null;
     document.getElementById("btn-replay").textContent = "▶ Replay";
   }
+  if (notifyParent && wasPlaying && embedMode && window.parent !== window && state.snapshot?.turns?.length) {
+    const maxT = state.snapshot.turns[state.snapshot.turns.length - 1].turn;
+    window.parent.postMessage(
+      {
+        type: "graph_turn_changed",
+        turn: state.selectedTurn,
+        maxTurn: maxT,
+        replayMode: isReplayMode,
+        isReplaying: false,
+      },
+      "*"
+    );
+  }
+}
+
+function toggleReplay() {
+  if (!state.snapshot || state.snapshot.turns.length === 0) return;
+  if (state.replayTimer) {
+    stopReplay();
+    return;
+  }
+  state.followLive = false;
+  chkFollowLive.checked = false;
+  const turns = state.snapshot.turns;
+  let idx = 0;
+  document.getElementById("btn-replay").textContent = "❚❚ Stop";
+  state.replayTimer = setInterval(() => {
+    idx += 1;
+    if (idx >= turns.length) {
+      stopReplay();
+      return;
+    }
+    selectTurn(turns[idx].turn);
+  }, 850);
+  selectTurn(turns[0].turn);
+}
+
+function jumpToFinalTurn() {
+  if (!state.snapshot || state.snapshot.turns.length === 0) return;
+  stopReplay(false);
+  const lastTurn = state.snapshot.turns[state.snapshot.turns.length - 1].turn;
+  selectTurn(lastTurn);
 }
 
 function applySnapshot(snap) {
@@ -909,6 +1020,24 @@ function applySnapshot(snap) {
   renderChannelInspector();
   renderTurnsPanel();
   renderBeliefChart();
+
+  if (embedMode && window.parent !== window && snap.runId) {
+    window.parent.postMessage(
+      {
+        type: "graph_snapshot_loaded",
+        runId: snap.runId,
+        seedInformation: snap.config?.seedInformation || "",
+        status: snap.status,
+        channels: snap.channels || [],
+        turns: (snap.turns || []).map((t) => ({
+          turn: t.turn,
+          messageIds: (t.messages || []).map((m) => `${m.roomId}:${m.messageId}`),
+        })),
+        replayMode: isReplayMode,
+      },
+      "*"
+    );
+  }
 }
 
 function setLayoutMode(mode, recompute = true) {
@@ -961,25 +1090,7 @@ document.getElementById("btn-next-turn").addEventListener("click", () => {
 });
 
 document.getElementById("btn-replay").addEventListener("click", () => {
-  if (!state.snapshot || state.snapshot.turns.length === 0) return;
-  if (state.replayTimer) {
-    stopReplay();
-    return;
-  }
-  state.followLive = false;
-  chkFollowLive.checked = false;
-  const turns = state.snapshot.turns;
-  let idx = 0;
-  selectTurn(turns[0].turn);
-  document.getElementById("btn-replay").textContent = "❚❚ Stop";
-  state.replayTimer = setInterval(() => {
-    idx += 1;
-    if (idx >= turns.length) {
-      stopReplay();
-      return;
-    }
-    selectTurn(turns[idx].turn);
-  }, 850);
+  toggleReplay();
 });
 
 chkFollowLive.addEventListener("change", () => {
@@ -1000,14 +1111,433 @@ for (const btn of document.querySelectorAll(".tab-btn")) {
   });
 }
 
-btnStartSim.addEventListener("click", async () => {
+async function triggerStartSimulation() {
   clearPortalError();
   const res = await fetch("./api/simulation/start", { method: "POST" });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     showPortalError(data.error || "Start failed", data.hint);
   }
+}
+
+btnStartSim.addEventListener("click", triggerStartSimulation);
+if (embedStartBtn) {
+  embedStartBtn.addEventListener("click", triggerStartSimulation);
+}
+
+window.addEventListener("message", (evt) => {
+  const data = evt.data;
+  if (!data) return;
+  if (data.type === "portal_presenter_mode") {
+    document.documentElement.classList.toggle("presenter-mode", Boolean(data.enabled));
+    return;
+  }
+  if (data.type === "portal_replay_command") {
+    if (data.action === "toggle") toggleReplay();
+    else if (data.action === "start") {
+      if (!state.replayTimer) toggleReplay();
+    } else if (data.action === "pause") {
+      stopReplay();
+    } else if (data.action === "final") {
+      jumpToFinalTurn();
+    }
+    return;
+  }
+  if (data.type !== "graph_select_room") return;
+  const roomId = data.roomId;
+  if (!roomId) {
+    state.selectedChannel = null;
+    renderGraph();
+    return;
+  }
+  const matched = (state.snapshot?.channels || []).find((c) => c.roomId === roomId);
+  if (matched) {
+    state.selectedChannel = matched.key;
+    state.selectedNode = null;
+    renderGraph();
+    renderInspector();
+  }
 });
+
+// ---------------- Static Replay Reconstruction ----------------
+
+function showReplayNotice(title, subtitle) {
+  emptyOverlay.style.display = "flex";
+  emptyOverlay.innerHTML = `<p><strong>${esc(title)}</strong></p><p class="muted">${esc(subtitle)}</p>`;
+}
+
+function reconstructGraphSnapshotFromEvents(bundle) {
+  const events = Array.isArray(bundle?.events) ? bundle.events : [];
+  const initEv = events.find((e) => e.event === "graph_simulation_init");
+  if (!initEv) return null;
+
+  const d = initEv.data || {};
+  const directed = Boolean(d.directed);
+  const seedEv = events.find((e) => e.event === "graph_seed");
+  const seedAgents = Array.isArray(d.seedAgents)
+    ? d.seedAgents
+    : Array.isArray(seedEv?.data?.seedAgents)
+      ? seedEv.data.seedAgents
+      : [];
+  const seedSet = new Set(seedAgents);
+  const seedInfo =
+    typeof d.seedInformation === "string"
+      ? d.seedInformation
+      : typeof seedEv?.data?.message === "string"
+        ? seedEv.data.message
+        : "";
+
+  const edges = Array.isArray(d.edges) ? d.edges.map((e) => ({ from: e.from, to: e.to })) : [];
+  const nodeMap = new Map();
+  const initialNodes = Array.isArray(d.initialNodes) ? d.initialNodes : [];
+  if (initialNodes.length > 0) {
+    for (const n of initialNodes) {
+      const isSeed = Boolean(n.isSeed || seedSet.has(n.name));
+      nodeMap.set(n.name, {
+        name: n.name,
+        index: n.index ?? nodeMap.size,
+        registered: false,
+        status: isSeed ? "informed" : "neutral",
+        isSeed,
+        informedAtTurn: isSeed ? 1 : null,
+        informedBy: null,
+        knowledge: isSeed && seedInfo ? [seedInfo] : [],
+        neighbors: Array.isArray(n.neighbors) ? [...n.neighbors] : [],
+        incomingNeighbors: Array.isArray(n.incomingNeighbors) ? [...n.incomingNeighbors] : [],
+        belief: typeof n.belief === "number" ? n.belief : isSeed ? 100 : 25,
+        beliefState: isSeed ? "convinced" : "unaware",
+        traits: n.traits || { skepticism: 0.3, priorBelief: 25, baseTrust: 0.75, voice: "—" },
+        trust: {},
+        researched: false,
+        beliefHistory: [{ turn: 1, belief: typeof n.belief === "number" ? n.belief : isSeed ? 100 : 25, state: isSeed ? "convinced" : "unaware" }],
+        evaluations: [],
+        sentMessagesCount: 0,
+        receivedMessagesCount: 0,
+      });
+    }
+  } else {
+    const names = Array.isArray(d.nodes) ? d.nodes : [];
+    for (const name of names) {
+      const isSeed = seedSet.has(name);
+      nodeMap.set(name, {
+        name,
+        index: nodeMap.size,
+        registered: false,
+        status: isSeed ? "informed" : "neutral",
+        isSeed,
+        informedAtTurn: isSeed ? 1 : null,
+        informedBy: null,
+        knowledge: isSeed && seedInfo ? [seedInfo] : [],
+        neighbors: [],
+        incomingNeighbors: [],
+        belief: isSeed ? 100 : 25,
+        beliefState: isSeed ? "convinced" : "unaware",
+        traits: { skepticism: 0.3, priorBelief: 25, baseTrust: 0.75, voice: "—" },
+        trust: {},
+        researched: false,
+        beliefHistory: [{ turn: 1, belief: isSeed ? 100 : 25, state: isSeed ? "convinced" : "unaware" }],
+        evaluations: [],
+        sentMessagesCount: 0,
+        receivedMessagesCount: 0,
+      });
+    }
+  }
+
+  const channelMap = new Map();
+  for (const e of edges) {
+    const key = directed ? `${e.from}->${e.to}` : [e.from, e.to].sort().join("--");
+    if (!channelMap.has(key)) {
+      const [a, b] = directed ? [e.from, e.to] : [e.from, e.to].sort();
+      channelMap.set(key, {
+        key,
+        from: a,
+        to: b,
+        directed,
+        roomId: null,
+        state: "silent",
+        openedAtTurn: null,
+        pitchCount: {},
+        messageCount: 0,
+      });
+    }
+  }
+
+  const snapBeliefs = () => {
+    const out = {};
+    for (const n of nodeMap.values()) out[n.name] = n.belief;
+    return out;
+  };
+  const informedList = () =>
+    Array.from(nodeMap.values())
+      .filter((n) => n.status === "informed")
+      .map((n) => n.name);
+
+  const turns = [
+    {
+      turn: 1,
+      kind: "seed",
+      startedAt: seedEv?.timestamp || initEv.timestamp,
+      endedAt: seedEv?.timestamp || initEv.timestamp,
+      activeAgents: [...seedAgents],
+      pitchers: [...seedAgents],
+      evaluators: [],
+      newlyInformed: [...seedAgents],
+      informedSnapshot: [...seedAgents],
+      beliefSnapshot: snapBeliefs(),
+      messages: [],
+      blockedAttempts: [],
+      evaluations: [],
+    },
+  ];
+  const turnMap = new Map([[1, turns[0]]]);
+  const getTurn = (tNum, ts) => {
+    if (!turnMap.has(tNum)) {
+      const rec = {
+        turn: tNum,
+        kind: tNum === 1 ? "seed" : "round",
+        startedAt: ts,
+        endedAt: null,
+        activeAgents: [],
+        pitchers: [],
+        evaluators: [],
+        newlyInformed: [],
+        informedSnapshot: informedList(),
+        beliefSnapshot: snapBeliefs(),
+        messages: [],
+        blockedAttempts: [],
+        evaluations: [],
+      };
+      turns.push(rec);
+      turnMap.set(tNum, rec);
+    }
+    return turnMap.get(tNum);
+  };
+
+  let status = "completed";
+  let currentTurn = 1;
+  let totalMessages = 0;
+  let totalBlocked = 0;
+
+  for (const ev of events) {
+    const data = ev.data || {};
+    const tNum = typeof data.turn === "number" ? data.turn : currentTurn;
+    if (ev.event === "graph_agent_registered" && data.from) {
+      const n = nodeMap.get(data.from);
+      if (n) n.registered = true;
+    } else if (ev.event === "graph_turn_start") {
+      currentTurn = tNum;
+      const rec = getTurn(tNum, ev.timestamp);
+      if (Array.isArray(data.pitchers)) {
+        rec.pitchers = [...data.pitchers];
+        rec.activeAgents = [...data.pitchers];
+      }
+    } else if (ev.event === "graph_room_opened") {
+      const chKey =
+        typeof data.channel === "string"
+          ? data.channel
+          : directed
+            ? `${data.from}->${data.to}`
+            : [data.from, data.to].sort().join("--");
+      const ch = channelMap.get(chKey);
+      if (ch && data.roomId) {
+        ch.roomId = data.roomId;
+        ch.state = "persuading";
+        ch.openedAtTurn = tNum;
+      }
+    } else if (ev.event === "graph_channel_abandoned") {
+      const ch = channelMap.get(data.channel);
+      if (ch) ch.state = "abandoned";
+    } else if (ev.event === "graph_message_mirrored") {
+      totalMessages += 1;
+      const rec = getTurn(tNum, ev.timestamp);
+      const msg = {
+        id: `msg-${totalMessages}`,
+        seq: totalMessages,
+        turn: tNum,
+        phase: data.phase || "pitch",
+        timestamp: ev.timestamp,
+        from: data.from,
+        to: data.to,
+        roomId: data.roomId || ev.room_id,
+        messageId: data.messageId || "",
+        message: data.message || "",
+        kind: data.kind || "pitch",
+        carriesInfo: Boolean(data.carriesInfo),
+        causedSpread: false,
+      };
+      rec.messages.push(msg);
+      const ch = Array.from(channelMap.values()).find((c) => c.roomId === msg.roomId);
+      if (ch) {
+        ch.messageCount += 1;
+        if (msg.kind === "pitch") {
+          ch.pitchCount[msg.from] = (ch.pitchCount[msg.from] || 0) + 1;
+        }
+      }
+      const sNode = nodeMap.get(msg.from);
+      const rNode = nodeMap.get(msg.to);
+      if (sNode) sNode.sentMessagesCount += 1;
+      if (rNode) rNode.receivedMessagesCount += 1;
+    } else if (ev.event === "graph_message_blocked") {
+      totalBlocked += 1;
+      const rec = getTurn(tNum, ev.timestamp);
+      rec.blockedAttempts.push({
+        id: `blk-${totalBlocked}`,
+        seq: totalBlocked,
+        turn: tNum,
+        timestamp: ev.timestamp,
+        from: data.from || "",
+        to: data.to || "",
+        message: data.message || "",
+        reason: data.reason || "blocked",
+      });
+    } else if (ev.event === "graph_evaluation") {
+      const rec = getTurn(tNum, ev.timestamp);
+      const target = nodeMap.get(data.to);
+      if (!target) continue;
+      const beliefAfter = typeof data.beliefAfter === "number" ? data.beliefAfter : target.belief;
+      const stateAfter = data.state || data.stateAfter || target.beliefState;
+      const converted = Boolean(data.converted || ev.causedSpread);
+      target.belief = beliefAfter;
+      target.beliefState = stateAfter;
+      if (typeof data.trustAfter === "number" && data.from) {
+        target.trust[data.from] = data.trustAfter;
+      }
+      if (data.didResearch) target.researched = true;
+      if (converted && target.status !== "informed") {
+        target.status = "informed";
+        target.informedAtTurn = tNum;
+        target.informedBy = data.from || null;
+        if (!rec.newlyInformed.includes(target.name)) rec.newlyInformed.push(target.name);
+        for (const t of turns) {
+          for (const m of t.messages) {
+            if (m.roomId === data.roomId && Array.isArray(data.messageIds) && data.messageIds.includes(m.messageId)) {
+              m.causedSpread = true;
+            }
+          }
+        }
+      }
+      target.beliefHistory.push({ turn: tNum, belief: beliefAfter, state: stateAfter });
+      const evalObj = {
+        id: data.id || `eval-${target.evaluations.length + 1}`,
+        turn: tNum,
+        agent: target.name,
+        from: data.from || "",
+        roomId: data.roomId || "",
+        messageIds: Array.isArray(data.messageIds) ? data.messageIds : [],
+        rubric: data.rubric || null,
+        quality: data.quality ?? 0,
+        pushy: Boolean(data.pushy),
+        gain: data.gain ?? 0,
+        noise: data.noise ?? 0,
+        socialProof: data.socialProof ?? 0,
+        researchDelta: data.researchDelta ?? 0,
+        didResearch: Boolean(data.didResearch),
+        delta: data.delta ?? 0,
+        beliefBefore: data.beliefBefore ?? beliefAfter,
+        beliefAfter,
+        stateAfter,
+        gateProbability: data.gateProbability ?? null,
+        gateRoll: data.gateRoll ?? null,
+        converted,
+        thought: data.privateThought || (data.skipped ? "(no evaluation submitted; pitch had no effect)" : ""),
+        timestamp: ev.timestamp,
+        skipped: Boolean(data.skipped),
+      };
+      target.evaluations.push(evalObj);
+      rec.evaluations.push(evalObj);
+      rec.beliefSnapshot[target.name] = beliefAfter;
+      rec.informedSnapshot = informedList();
+    } else if (ev.event === "graph_turn_end") {
+      const rec = getTurn(tNum, ev.timestamp);
+      rec.endedAt = ev.timestamp;
+      rec.informedSnapshot = informedList();
+      rec.beliefSnapshot = snapBeliefs();
+    } else if (ev.event === "graph_simulation_complete") {
+      status = "completed";
+    }
+  }
+
+  for (const ch of channelMap.values()) {
+    const a = nodeMap.get(ch.from);
+    const b = nodeMap.get(ch.to);
+    if (a && b && a.status === "informed" && b.status === "informed") {
+      ch.state = "converted";
+    }
+  }
+
+  const nodes = Array.from(nodeMap.values());
+  const informedCount = nodes.filter((n) => n.status === "informed").length;
+  turns.sort((a, b) => a.turn - b.turn);
+
+  return {
+    runId: bundle.run_key,
+    status,
+    createdAt: initEv.timestamp,
+    config: {
+      topology: d.topology || "custom",
+      directed,
+      seed: d.seed || "",
+      params: d.params || {},
+      seedAgents,
+      seedInformation: seedInfo,
+      maxTurns: d.maxTurns || 20,
+      autoStart: Boolean(d.autoStart),
+      persuasion: d.persuasion || { threshold: 65, maxPitchesPerEdge: 4 },
+      bulletinUrl: d.bulletinUrl || "",
+    },
+    metrics: d.metrics || null,
+    nodes,
+    edges,
+    channels: Array.from(channelMap.values()),
+    currentTurn,
+    phase: null,
+    step: 0,
+    activeAgents: [],
+    endedTurnAgents: [],
+    turns,
+    logs: [],
+    stats: {
+      totalAgents: nodes.length,
+      registeredAgents: nodes.filter((n) => n.registered).length,
+      informedCount,
+      neutralCount: nodes.length - informedCount,
+      totalMessages,
+      totalBlocked,
+      roomsOpened: Array.from(channelMap.values()).filter((c) => c.roomId).length,
+      totalEdges: channelMap.size,
+    },
+  };
+}
+
+async function loadStaticReplay() {
+  try {
+    const res = await fetch(`/api/bulletin/runs/${encodeURIComponent(replayKey)}/replay`, {
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      showReplayNotice(
+        "Replay data unavailable",
+        `Could not load recorded run "${replayKey}" (HTTP ${res.status}).`
+      );
+      return;
+    }
+    const bundle = await res.json();
+    const snap = bundle?.snapshot || reconstructGraphSnapshotFromEvents(bundle);
+    if (!snap || !Array.isArray(snap.nodes) || snap.nodes.length === 0) {
+      showReplayNotice(
+        "Pre-patch run — graph state not recorded",
+        "This older Graph run only saved bulletin messages. All recorded messages are still browsable on the right; runs started after the logging patch will replay the full graph, beliefs, and private evaluations statically."
+      );
+      return;
+    }
+    applySnapshot(snap);
+  } catch (err) {
+    showReplayNotice(
+      "Failed to load static replay",
+      err instanceof Error ? err.message : String(err)
+    );
+  }
+}
 
 // ---------------- Live SSE Connection ----------------
 
@@ -1026,9 +1556,13 @@ function connectEvents() {
   });
 }
 
-fetch("./api/state")
-  .then((r) => r.json())
-  .then(applySnapshot)
-  .catch(() => {});
+if (isReplayMode) {
+  void loadStaticReplay();
+} else {
+  fetch("./api/state")
+    .then((r) => r.json())
+    .then(applySnapshot)
+    .catch(() => {});
 
-connectEvents();
+  connectEvents();
+}

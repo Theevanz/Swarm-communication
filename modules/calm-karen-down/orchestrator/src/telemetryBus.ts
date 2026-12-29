@@ -9,7 +9,7 @@ import type { SessionSnapshot, TelemetryEvent } from "./types.js";
 export class TelemetryBus {
   private readonly wss: WebSocketServer;
   private readonly clients = new Set<WebSocket>();
-  private readonly listeners = new Set<() => void>();
+  private readonly listeners = new Set<(event: TelemetryEvent) => void>();
   private getSnapshotFn: () => SessionSnapshot;
 
   constructor(httpServer: HttpServer, getSnapshot: () => SessionSnapshot) {
@@ -32,7 +32,7 @@ export class TelemetryBus {
     });
   }
 
-  onBroadcast(listener: () => void): () => void {
+  onBroadcast(listener: (event: TelemetryEvent) => void): () => void {
     this.listeners.add(listener);
     return () => {
       this.listeners.delete(listener);
@@ -48,7 +48,7 @@ export class TelemetryBus {
     }
     for (const listener of this.listeners) {
       try {
-        listener();
+        listener(event);
       } catch {
         // Ignore listener errors
       }

@@ -44,12 +44,52 @@ export function formatPosition(pos: { x: number; y: number; z: number }): {
 export class BotManager {
   private readonly bots = new Map<string, BotEntry>();
   private readonly lastDisconnect = new Map<string, { reason: string; at: string }>();
+  private readonly spawnListeners = new Set<(entry: BotEntry) => void>();
+  private readonly disconnectListeners = new Set<(botName: string, reason: string) => void>();
   private humanChatHandler?: (event: HumanChatEvent) => void;
 
   constructor(readonly config: ServerConfig) {}
 
   setHumanChatHandler(handler: (event: HumanChatEvent) => void): void {
     this.humanChatHandler = handler;
+  }
+
+  onBotSpawn(listener: (entry: BotEntry) => void): () => void {
+    this.spawnListeners.add(listener);
+    return () => {
+      this.spawnListeners.delete(listener);
+    };
+  }
+
+  onBotDisconnect(listener: (botName: string, reason: string) => void): () => void {
+    this.disconnectListeners.add(listener);
+    return () => {
+      this.disconnectListeners.delete(listener);
+    };
+  }
+
+  private emitBotSpawn(entry: BotEntry): void {
+    for (const listener of this.spawnListeners) {
+      try {
+        listener(entry);
+      } catch (err) {
+        console.error(`[bot:${entry.name}] spawn listener error:`, err);
+      }
+    }
+  }
+
+  private emitBotDisconnect(botName: string, reason: string): void {
+    for (const listener of this.disconnectListeners) {
+      try {
+        listener(botName, reason);
+      } catch (err) {
+        console.error(`[bot:${botName}] disconnect listener error:`, err);
+      }
+    }
+  }
+
+  getAllBotEntries(): BotEntry[] {
+    return Array.from(this.bots.values());
   }
 
   getBotByCaseInsensitiveName(name: string): BotEntry | undefined {
@@ -264,11 +304,14 @@ export class BotManager {
 
     bot.on("kicked", (reason) => {
       const formatted = formatKickReason(reason);
+      const fullReason = `kicked: ${formatted}`;
       this.lastDisconnect.set(name, {
-        reason: `kicked: ${formatted}`,
+        reason: fullReason,
         at: new Date().toISOString(),
       });
-      this.bots.delete(name);
+      if (this.bots.delete(name)) {
+        this.emitBotDisconnect(name, fullReason);
+      }
       console.warn(`[bot:${name}] kicked: ${formatted}`);
     });
 
@@ -280,9 +323,13 @@ export class BotManager {
           at: new Date().toISOString(),
         });
       }
-      this.bots.delete(name);
+      if (this.bots.delete(name)) {
+        this.emitBotDisconnect(name, endReason);
+      }
       console.log(`[bot:${name}] disconnected (${reason || "end"})`);
     });
+
+    this.emitBotSpawn(entry);
 
     return {
       bot_name: name,
@@ -318,6 +365,7 @@ export class BotManager {
       at: new Date().toISOString(),
     });
     this.bots.delete(name);
+    this.emitBotDisconnect(name, "disconnected by tool");
 
     try {
       entry.bot.quit("Disconnected via MCP");
@@ -359,7 +407,10 @@ export class BotManager {
         host: entry.host,
         port: entry.port,
         version: entry.bot.version,
+        entityId: entry.bot.entity?.id ?? null,
         position: entry.bot.entity ? formatPosition(entry.bot.entity.position) : null,
+        yaw: entry.bot.entity?.yaw ?? null,
+        pitch: entry.bot.entity?.pitch ?? null,
         health: entry.bot.health,
         food: entry.bot.food,
         gameMode: entry.bot.game?.gameMode ?? null,

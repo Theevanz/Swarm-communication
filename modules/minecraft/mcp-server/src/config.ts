@@ -11,6 +11,9 @@ export interface ServerConfig {
   bulletinChatPrefix: string;
   forwardHumanChat: boolean;
   mirrorBulletinToChat: boolean;
+  viewerEnabled: boolean;
+  viewerViewDistance: number;
+  portalPublicUrl: string;
 }
 
 function normalizeChatPrefix(raw: string | undefined): string {
@@ -41,10 +44,20 @@ export function loadConfig(): ServerConfig {
     (process.env.FORWARD_HUMAN_CHAT ?? "true").trim().toLowerCase() !== "false";
   const mirrorBulletinToChat =
     (process.env.MIRROR_BULLETIN_TO_CHAT ?? "true").trim().toLowerCase() !== "false";
+  const viewerEnabled =
+    (process.env.VIEWER_ENABLED ?? "true").trim().toLowerCase() !== "false";
+  const rawViewDistance = Number.parseInt(process.env.VIEWER_VIEW_DISTANCE ?? "5", 10);
+  const viewerViewDistance = Number.isFinite(rawViewDistance)
+    ? Math.min(8, Math.max(2, rawViewDistance))
+    : 5;
+  const portalPublicUrl = (process.env.PORTAL_PUBLIC_URL?.trim() || "http://127.0.0.1:3003").replace(
+    /\/+$/,
+    ""
+  );
 
   return {
     port: Number.isFinite(port) && port > 0 ? port : 3001,
-    host: process.env.HOST?.trim() || "127.0.0.1",
+    host: process.env.HOST?.trim() || "0.0.0.0",
     mcHost: process.env.MC_HOST?.trim() || "openmediavault",
     mcPort: Number.isFinite(mcPort) && mcPort > 0 ? mcPort : 25565,
     mcAuth,
@@ -55,5 +68,8 @@ export function loadConfig(): ServerConfig {
     bulletinChatPrefix,
     forwardHumanChat,
     mirrorBulletinToChat,
+    viewerEnabled,
+    viewerViewDistance,
+    portalPublicUrl,
   };
 }

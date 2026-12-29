@@ -33,10 +33,52 @@ export function moduleShort(mod) {
   }
 }
 
+function collapseGraphSessions(rooms) {
+  const items = [];
+  const graphGroups = new Map();
+
+  for (const room of rooms) {
+    if (room.module === "graph" && room.parent_group) {
+      let group = graphGroups.get(room.parent_group);
+      if (!group) {
+        group = {
+          kind: "graph_group",
+          parent_group: room.parent_group,
+          rooms: [],
+          total_messages: 0,
+          has_active: false,
+          latest_room: room,
+          latest_at: room.last_activity_at || room.created_at || "",
+        };
+        graphGroups.set(room.parent_group, group);
+        items.push(group);
+      }
+      group.rooms.push(room);
+      group.total_messages += room.message_count || 0;
+      if (room.status === "active") group.has_active = true;
+      const ts = room.last_activity_at || room.created_at || "";
+      if (ts > group.latest_at) {
+        group.latest_at = ts;
+        group.latest_room = room;
+      }
+    } else {
+      items.push({ kind: "room", room });
+    }
+  }
+
+  return items;
+}
+
 export function renderRoomRail(container, { rooms, selectedRoomId, onSelectOverview, onSelectRoom }) {
   const nonDefault = rooms.filter((r) => r.room_id !== "default");
-  const activeRooms = nonDefault.filter((r) => r.status === "active");
-  const archivedRooms = nonDefault.filter((r) => r.status === "archived");
+  const collapsed = collapseGraphSessions(nonDefault);
+
+  const liveItems = collapsed.filter((it) =>
+    it.kind === "graph_group" ? it.has_active : it.room.status === "active"
+  );
+  const pastItems = collapsed.filter((it) =>
+    it.kind === "graph_group" ? !it.has_active : it.room.status === "archived"
+  );
   const defaultRoom = rooms.find((r) => r.room_id === "default");
 
   const homeSelected = !selectedRoomId;
@@ -60,6 +102,33 @@ export function renderRoomRail(container, { rooms, selectedRoomId, onSelectOverv
     `;
   };
 
+  const renderGroupBadge = (group, isArchived) => {
+    const isSel = group.rooms.some((r) => r.room_id === selectedRoomId);
+    const targetRoomId = group.latest_room?.room_id || group.rooms[0]?.room_id;
+    const topicHint = group.latest_room?.topic
+      ? ` — ${String(group.latest_room.topic).slice(0, 60)}`
+      : "";
+    const tooltip = `Graph session ${group.parent_group.slice(-6)} (${group.rooms.length} room${
+      group.rooms.length === 1 ? "" : "s"
+    } · ${group.total_messages} msgs)${topicHint}`;
+    return `
+      <button
+        type="button"
+        class="rail-room-btn mod-graph${isArchived ? " archived" : ""}${isSel ? " selected" : ""}"
+        data-room-id="${esc(targetRoomId)}"
+        title="${esc(tooltip)}"
+        aria-label="${esc(tooltip)}"
+      >
+        ${!isArchived ? '<span class="rail-active-dot" title="Active graph session"></span>' : ""}
+        <span class="rail-mod-tag">G</span>
+        <span class="rail-count">${group.rooms.length}r</span>
+      </button>
+    `;
+  };
+
+  const renderItem = (it, isArchived) =>
+    it.kind === "graph_group" ? renderGroupBadge(it, isArchived) : renderBadge(it.room, isArchived);
+
   container.innerHTML = `
     <button
       type="button"
@@ -77,17 +146,17 @@ export function renderRoomRail(container, { rooms, selectedRoomId, onSelectOverv
     <div class="rail-divider"></div>
     <div class="rail-section-label">Live</div>
     <div class="rail-list">
-      ${activeRooms.map((r) => renderBadge(r, false)).join("")}
+      ${liveItems.map((it) => renderItem(it, false)).join("")}
       ${defaultRoom ? renderBadge(defaultRoom, false) : ""}
     </div>
 
     ${
-      archivedRooms.length > 0
+      pastItems.length > 0
         ? `
       <div class="rail-divider"></div>
       <div class="rail-section-label">Past</div>
       <div class="rail-list">
-        ${archivedRooms.map((r) => renderBadge(r, true)).join("")}
+        ${pastItems.map((it) => renderItem(it, true)).join("")}
       </div>
     `
         : ""

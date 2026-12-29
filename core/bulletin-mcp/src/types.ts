@@ -9,6 +9,73 @@ import { z } from "zod";
 
 export type ModuleType = "karen" | "graph" | "minecraft" | "system";
 export type RoomStatus = "active" | "archived";
+export type RoomLogSource = "bulletin" | "transcript" | "minecraft" | "karen" | "graph" | "system";
+export type RoomLogCategory =
+  | "bulletin"
+  | "thinking"
+  | "action"
+  | "action_result"
+  | "communication"
+  | "metrics"
+  | "status"
+  | "simulation";
+
+export interface RoomLogRecord {
+  seq: number;
+  timestamp: string;
+  room_id: string;
+  group_id: string | null;
+  module: ModuleType;
+  source: RoomLogSource;
+  category: RoomLogCategory;
+  event: string;
+  agent: string | null;
+  summary: string;
+  data: Record<string, unknown>;
+}
+
+export interface RecordedRunSummary {
+  run_key: string;
+  folder_name: string;
+  module: ModuleType;
+  title: string;
+  prompt: string;
+  created_at: string;
+  updated_at: string;
+  status: string;
+  has_snapshot: boolean;
+  has_full_log: boolean;
+  event_count: number;
+  message_count: number;
+  room_ids: string[];
+  members: string[];
+  outcome_summary?: string;
+}
+
+export interface PovScreenshotEntry {
+  bot_name: string;
+  file: string;
+  position: { x: number; y: number; z: number } | null;
+  layout: string;
+  camera: string;
+  captured_at: string;
+}
+
+export interface RunReplayBundle {
+  run_key: string;
+  folder_name: string | null;
+  module: ModuleType;
+  room_dir: string | null;
+  has_snapshot: boolean;
+  snapshot: Record<string, unknown> | null;
+  rooms: PortalRoomInfo[];
+  events: RoomLogRecord[];
+  messages: BulletinMessage[];
+  files: Array<{ name: string; size_bytes: number; updated_at: string }>;
+  pov_screenshots?: PovScreenshotEntry[];
+  pre_patch_only?: boolean;
+}
+
 export type BulletinAction =
   | "ROOM_OPEN"
   | "ROOM_ARCHIVE"
@@ -227,6 +294,110 @@ export const updateRoomBodySchema = z
     topic: z.string().max(300).optional(),
     parent_group: z.string().min(1).max(120).nullable().optional(),
     agent: z.string().min(1).max(64).optional(),
+  })
+  .strict();
+
+export const postRoomMessageBodySchema = z
+  .object({
+    sender: z.string().min(1).max(64).optional(),
+    text: z.string().min(1).max(2000),
+    reply_to_message_id: z.string().min(1).nullable().optional(),
+  })
+  .strict();
+
+export const roomLogSourceSchema = z.enum([
+  "bulletin",
+  "transcript",
+  "minecraft",
+  "karen",
+  "graph",
+  "system",
+]);
+
+export const roomLogCategorySchema = z.enum([
+  "bulletin",
+  "thinking",
+  "action",
+  "action_result",
+  "communication",
+  "metrics",
+  "status",
+  "simulation",
+]);
+
+export const internalLogSessionBodySchema = z
+  .object({
+    room_id: z.string().min(1).max(160),
+    group_id: z.string().min(1).max(160).nullable().optional(),
+    module: moduleTypeSchema.optional(),
+    member_names: z.array(z.string().min(1).max(64)).max(100).optional(),
+    created_at: z.string().optional(),
+  })
+  .strict();
+
+export const internalLogEventSchema = z
+  .object({
+    room_id: z.string().min(1).max(160),
+    group_id: z.string().min(1).max(160).nullable().optional(),
+    module: moduleTypeSchema.optional(),
+    source: roomLogSourceSchema,
+    category: roomLogCategorySchema,
+    event: z.string().min(1).max(80),
+    agent: z.string().min(1).max(64).nullable().optional(),
+    summary: z.string().max(500).default(""),
+    data: z.record(z.string(), z.unknown()).optional(),
+    timestamp: z.string().optional(),
+    dedupeKey: z.string().max(200).optional(),
+  })
+  .strict();
+
+export const internalLogEventBodySchema = z.union([
+  internalLogEventSchema,
+  z.object({ events: z.array(internalLogEventSchema).min(1).max(200) }).strict(),
+]);
+
+export const internalLogSnapshotBodySchema = z
+  .object({
+    room_id: z.string().min(1).max(160),
+    group_id: z.string().min(1).max(160).nullable().optional(),
+    module: moduleTypeSchema.optional(),
+    snapshot: z.record(z.string(), z.unknown()),
+    updated_at: z.string().optional(),
+  })
+  .strict();
+
+export const savePovScreenshotBodySchema = z
+  .object({
+    bot_name: z.string().min(1).max(64),
+    image_data_url: z.string().min(30).max(4_000_000),
+    position: z
+      .object({
+        x: z.number(),
+        y: z.number(),
+        z: z.number(),
+      })
+      .nullable()
+      .optional(),
+    layout: z.string().max(16).optional(),
+    camera: z.string().max(16).optional(),
+    captured_at: z.string().optional(),
+  })
+  .strict();
+
+export const internalWatchTranscriptsBodySchema = z
+  .object({
+    room_id: z.string().min(1).max(160),
+    group_id: z.string().min(1).max(160).nullable().optional(),
+    module: moduleTypeSchema.optional(),
+    agents: z
+      .array(
+        z.object({
+          agent_name: z.string().min(1).max(64),
+          transcript_path: z.string().min(1).max(1024),
+        })
+      )
+      .min(1)
+      .max(100),
   })
   .strict();
 

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Response } from "express";
+import { RoomLogManager } from "./roomLogger.js";
 import {
   type AgentActivityEvent,
   type BulletinAction,
@@ -41,7 +42,6 @@ interface RoomState {
   module: ModuleType;
   status: RoomStatus;
   parent_group: string | null;
-  log_file: string | null;
   waiters: Set<MessageWaiter>;
 }
 
@@ -75,6 +75,8 @@ export interface WaitForMessagesOptions {
 export interface BulletinStoreOptions {
   logDir?: string | null;
   logFilePath?: string | null;
+  roomsLogDir?: string | null;
+  inboxDir?: string | null;
   hydrateFromLog?: boolean;
 }
 
@@ -198,6 +200,7 @@ export class BulletinRoomStore {
   private eventSeq = 0;
   private readonly logDir: string | null;
   private readonly logFilePath: string | null;
+  private readonly roomLogger: RoomLogManager;
   private logDirReady = false;
 
   constructor(
@@ -208,6 +211,12 @@ export class BulletinRoomStore {
     const resolved = resolveLogPaths(options);
     this.logDir = resolved.logDir;
     this.logFilePath = resolved.logFilePath;
+    this.roomLogger = new RoomLogManager({
+      roomsLogDir: options.roomsLogDir,
+      inboxDir: options.inboxDir,
+      bulletinLogDir: options.logDir,
+      bulletinLogFilePath: options.logFilePath,
+    });
     const now = new Date().toISOString();
     const defaultRoom: RoomState = {
       room_id: "default",
@@ -222,10 +231,8 @@ export class BulletinRoomStore {
       module: "system",
       status: "active",
       parent_group: null,
-      log_file: null,
       waiters: new Set(),
     };
-    defaultRoom.log_file = this.computeRoomLogFile(defaultRoom);
     this.rooms.set(defaultRoom.room_id, defaultRoom);
     this.activeRoomId = defaultRoom.room_id;
 
@@ -244,15 +251,16 @@ export class BulletinRoomStore {
     return this.logFilePath;
   }
 
-  private computeRoomLogFile(room: {
-    room_id: string;
-    created_at: string;
-    module: ModuleType;
-  }): string | null {
-    if (!this.logDir || !this.logFilePath) return null;
-    const datePrefix = (room.created_at || new Date().toISOString()).slice(0, 10);
-    const safeId = room.room_id.replace(/[^a-zA-Z0-9._-]+/g, "_");
-    return path.join(this.logDir, "rooms", room.module, `${datePrefix}_${safeId}.jsonl`);
+  getRoomLogger(): RoomLogManager {
+    return this.roomLogger;
+  }
+
+  getRoomsLogDir(): string | null {
+    return this.roomLogger.getRoomsLogDir();
+  }
+
+  getLogInboxDir(): string | null {
+    return this.roomLogger.getInboxDir();
   }
 
   getEventCount(): number {
@@ -322,17 +330,14 @@ export class BulletinRoomStore {
           module: resolvedMod,
           status: "archived",
           parent_group: parentGroup,
-          log_file: null,
           waiters: new Set(),
         };
-        room.log_file = this.computeRoomLogFile(room);
         this.rooms.set(ev.roomId, room);
       }
 
       room.last_activity_at = ev.timestamp;
       if (ev.module && ev.module !== "system" && ev.module !== room.module) {
         room.module = ev.module;
-        room.log_file = this.computeRoomLogFile(room);
       }
 
       if (ev.action === "POST") {
@@ -360,7 +365,7 @@ export class BulletinRoomStore {
     }
   }
 
-  private appendEventToDisk(room: RoomState, ev: BulletinEvent): void {
+  private appendEventToDisk(ev: BulletinEvent): void {
     const line = `${JSON.stringify(ev)}\n`;
     if (this.logFilePath) {
       try {
@@ -373,14 +378,6 @@ export class BulletinRoomStore {
         console.error("[bulletin-mcp] Failed to append master JSONL event:", err);
       }
     }
-    if (room.log_file) {
-      try {
-        fs.mkdirSync(path.dirname(room.log_file), { recursive: true });
-        fs.appendFileSync(room.log_file, line, "utf8");
-      } catch (err) {
-        console.error("[bulletin-mcp] Failed to append room JSONL event:", err);
-      }
-    }
   }
 
   private recordEvent(params: {
@@ -389,12 +386,16 @@ export class BulletinRoomStore {
     agent: string;
     summary: string;
     payload: Record<string, unknown>;
+    roomLogEvent?: string;
+    roomLogAgent?: string | null;
+    roomLogData?: Record<string, unknown>;
   }): BulletinEvent {
     this.eventSeq += 1;
+    const now = new Date().toISOString();
     const ev: BulletinEvent = {
       id: `evt_${String(this.eventSeq).padStart(6, "0")}`,
       seq: this.eventSeq,
-      timestamp: new Date().toISOString(),
+      timestamp: now,
       roomId: params.room.room_id,
       roomName: params.room.name,
       module: params.room.module,
@@ -405,7 +406,24 @@ export class BulletinRoomStore {
       payload: params.payload,
     };
     this.pushMemoryEvent(ev);
-    this.appendEventToDisk(params.room, ev);
+    this.appendEventToDisk(ev);
+    this.roomLogger.log({
+      room_id: params.room.room_id,
+      group_id: params.room.parent_group,
+      module: params.room.module,
+      source: "bulletin",
+      category: "bulletin",
+      event: params.roomLogEvent ?? params.action,
+      agent: params.roomLogAgent !== undefined ? params.roomLogAgent : ev.agent,
+      summary: params.summary,
+      timestamp: now,
+      data: params.roomLogData ?? {
+        bulletin_event_id: ev.id,
+        room_name: ev.roomName,
+        room_status: ev.roomStatus,
+        ...params.payload,
+      },
+    });
     this.broadcastPortalSse("bulletin_event", ev);
     return ev;
   }
@@ -481,13 +499,19 @@ export class BulletinRoomStore {
       module: resolvedModule,
       status: "active",
       parent_group: opts.parent_group?.trim() || null,
-      log_file: null,
       waiters: new Set(),
     };
-    room.log_file = this.computeRoomLogFile(room);
 
     this.rooms.set(room.room_id, room);
     this.activeRoomId = room.room_id;
+
+    this.roomLogger.ensureSession({
+      roomId: room.room_id,
+      groupId: room.parent_group,
+      module: room.module,
+      createdAt: room.created_at,
+      memberNames: room.member_names,
+    });
 
     const info = toRoomInfo(room);
     this.recordEvent({
@@ -548,18 +572,8 @@ export class BulletinRoomStore {
 
   private setRoomModule(room: RoomState, nextModule: ModuleType): void {
     if (nextModule === room.module) return;
-    const prevLogFile = room.log_file;
     room.module = nextModule;
-    const nextLogFile = this.computeRoomLogFile(room);
-    if (prevLogFile && nextLogFile && prevLogFile !== nextLogFile && fs.existsSync(prevLogFile)) {
-      try {
-        fs.mkdirSync(path.dirname(nextLogFile), { recursive: true });
-        fs.renameSync(prevLogFile, nextLogFile);
-      } catch (err) {
-        console.error("[bulletin-mcp] Failed to relocate room JSONL log:", err);
-      }
-    }
-    room.log_file = nextLogFile;
+    this.roomLogger.relocateModule(room.room_id, nextModule);
   }
 
   updateRoomMetadata(roomId: string, patch: UpdateRoomOptions): RoomInfo {
@@ -704,6 +718,8 @@ export class BulletinRoomStore {
       room.archived_at = null;
     }
 
+    const wokenAgents = this.notifyWaiters(room);
+
     this.recordEvent({
       room,
       action: "POST",
@@ -718,11 +734,21 @@ export class BulletinRoomStore {
         },
         output: message,
       },
+      roomLogData: {
+        tool: "post_message",
+        input: {
+          room_id: room.room_id,
+          sender: cleanSender,
+          text: cleanText,
+          reply_to_message_id: resolvedReplyId,
+        },
+        output: message,
+        woken_waiters: wokenAgents,
+      },
     });
 
     this.broadcastSse("message", message);
     this.broadcastRoomsUpdated();
-    this.notifyWaiters(room);
     return { ...message };
   }
 
@@ -732,7 +758,8 @@ export class BulletinRoomStore {
     toolName: string,
     input: Record<string, unknown>,
     outputSummary: Record<string, unknown>,
-    count?: number
+    count?: number,
+    fullOutput?: unknown
   ): void {
     const room = this.resolveRoom(roomId);
     const cleanAgent = agent?.trim() || "mcp-client";
@@ -743,6 +770,12 @@ export class BulletinRoomStore {
       agent: cleanAgent,
       summary: `${toolName}${countLabel}`,
       payload: { tool: toolName, input, output: outputSummary },
+      roomLogData: {
+        tool: toolName,
+        input,
+        output: fullOutput !== undefined ? fullOutput : outputSummary,
+        ...(typeof count === "number" ? { message_count: count } : {}),
+      },
     });
   }
 
@@ -750,7 +783,8 @@ export class BulletinRoomStore {
     roomId: string | undefined,
     agent: string | undefined,
     result: WaitForMessagesResult,
-    input: Record<string, unknown>
+    input: Record<string, unknown>,
+    durationMs?: number
   ): void {
     const room = this.resolveRoom(roomId);
     const cleanAgent = agent?.trim() || "mcp-client";
@@ -772,16 +806,55 @@ export class BulletinRoomStore {
           last_message_id: result.last_message_id,
         },
       },
+      roomLogEvent: received ? "WAIT_WAKE" : "WAIT_TIMEOUT",
+      roomLogData: {
+        tool: "wait_for_messages",
+        input,
+        output: result,
+        message_count: result.messages.length,
+        ...(typeof durationMs === "number" ? { duration_ms: durationMs } : {}),
+      },
     });
   }
 
-  private notifyWaiters(room: RoomState): void {
+  recordMcpError(
+    roomId: string | undefined,
+    agent: string | undefined,
+    toolName: string,
+    input: Record<string, unknown>,
+    errorMessage: string
+  ): void {
+    if (!roomId) return;
+    const room = this.rooms.get(roomId.trim());
+    if (!room) return;
+    this.roomLogger.log({
+      room_id: room.room_id,
+      group_id: room.parent_group,
+      module: room.module,
+      source: "bulletin",
+      category: "bulletin",
+      event: "MCP_ERROR",
+      agent: agent?.trim() || null,
+      summary: `${toolName} error: ${truncateText(errorMessage, 110)}`,
+      data: {
+        tool: toolName,
+        input,
+        error: errorMessage,
+      },
+    });
+  }
+
+  private notifyWaiters(room: RoomState): string[] {
+    const woken: string[] = [];
     for (const waiter of Array.from(room.waiters)) {
       const delta = this.getMessagesAfter(room, waiter.sinceMessageId, waiter.ignoreSender);
       if (delta.length === 0) continue;
 
       clearTimeout(waiter.timer);
       room.waiters.delete(waiter);
+      if (waiter.ignoreSender?.trim()) {
+        woken.push(waiter.ignoreSender.trim());
+      }
       this.emitAgentActivity(room.room_id, waiter.ignoreSender, "reading", delta.length);
       const last = room.messages[room.messages.length - 1];
       waiter.resolve({
@@ -791,6 +864,7 @@ export class BulletinRoomStore {
         last_message_id: last ? last.message_id : waiter.sinceMessageId ?? null,
       });
     }
+    return woken;
   }
 
   waitForMessages(opts: WaitForMessagesOptions = {}): Promise<WaitForMessagesResult> {
@@ -812,6 +886,25 @@ export class BulletinRoomStore {
     this.emitAgentActivity(room.room_id, opts.ignoreSender, "listening");
 
     const timeoutMs = Math.max(500, Math.min(60000, opts.timeoutMs ?? 25000));
+    this.roomLogger.log({
+      room_id: room.room_id,
+      group_id: room.parent_group,
+      module: room.module,
+      source: "bulletin",
+      category: "bulletin",
+      event: "WAIT_START",
+      agent: opts.ignoreSender?.trim() || null,
+      summary: `wait_for_messages listening (since ${opts.sinceMessageId ?? "start"}, timeout ${timeoutMs}ms)`,
+      data: {
+        tool: "wait_for_messages",
+        input: {
+          room_id: room.room_id,
+          since_message_id: opts.sinceMessageId ?? null,
+          timeout_ms: timeoutMs,
+          ignore_sender: opts.ignoreSender ?? null,
+        },
+      },
+    });
     return new Promise<WaitForMessagesResult>((resolve) => {
       const waiter: MessageWaiter = {
         sinceMessageId: opts.sinceMessageId,

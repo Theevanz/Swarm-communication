@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Minecraft Remote Viewer (Dual FPV + 3rd Person)</title>
+  <style>
+    :root {
+      --bg: #0e1116;
+      --surface: rgba(19, 24, 32, 0.9);
+      --border: rgba(255, 255, 255, 0.12);
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #3fb950;
+      --accent-blue: #58a6ff;
+      --warn: #d29922;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    .viewer-shell {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+    }
+
+    .toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 12px;
+      background: #141922;
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+      flex-shrink: 0;
+      flex-wrap: wrap;
+    }
+
+    body.embed .toolbar {
+      display: none;
+    }
+
+    .toolbar-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .title {
+      font-weight: 600;
+      letter-spacing: 0.01em;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--warn);
+    }
+
+    .status-dot.live {
+      background: var(--accent);
+    }
+
+    select, button {
+      background: #1e2633;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    button.active {
+      background: rgba(88, 166, 255, 0.2);
+      border-color: var(--accent-blue);
+      color: #cfe6ff;
+    }
+
+    button:hover, select:hover {
+      border-color: rgba(255, 255, 255, 0.28);
+    }
+
+    .canvas-stage {
+      position: relative;
+      flex: 1 1 auto;
+      min-height: 0;
+      width: 100%;
+      overflow: hidden;
+      background: #8fbbe0;
+    }
+
+    #viewer-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .vp-label {
+      position: absolute;
+      top: 10px;
+      z-index: 5;
+      pointer-events: none;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--text);
+    }
+
+    .vp-label.hidden {
+      display: none;
+    }
+
+    .vp-divider {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 50%;
+      width: 1px;
+      background: rgba(0, 0, 0, 0.45);
+      pointer-events: none;
+      z-index: 4;
+    }
+
+    .vp-divider.hidden {
+      display: none;
+    }
+
+    .overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 10;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      background: rgba(14, 17, 22, 0.82);
+      backdrop-filter: blur(4px);
+      text-align: center;
+      padding: 20px;
+    }
+
+    .overlay.hidden {
+      display: none;
+    }
+
+    .overlay-title {
+      font-size: 16px;
+      font-weight: 600;
+    }
+
+    .overlay-sub {
+      font-size: 13px;
+      color: var(--muted);
+      max-width: 440px;
+      line-height: 1.45;
+    }
+
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 11px;
+      color: #a8b3c2;
+    }
+
+    .embed-hud {
+      position: absolute;
+      bottom: 8px;
+      right: 10px;
+      z-index: 6;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 11px;
+      color: var(--muted);
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="viewer-shell">
+    <div class="toolbar">
+      <div class="toolbar-group">
+        <span class="title">Minecraft Live Viewer</span>
+        <span class="status-pill">
+          <span class="status-dot" id="status-dot"></span>
+          <span id="status-text">Connecting...</span>
+        </span>
+        <span class="mono" id="version-badge"></span>
+      </div>
+      <div class="toolbar-group">
+        <label>
+          Bot
+          <select id="bot-select">
+            <option value="">Auto (first active)</option>
+          </select>
+        </label>
+        <div role="group" aria-label="Layout">
+          <button type="button" data-layout="split">Split</button>
+          <button type="button" data-layout="fpv">FPV</button>
+          <button type="button" data-layout="third">3rd Person</button>
+        </div>
+        <div role="group" aria-label="Third-person camera">
+          <button type="button" data-camera="follow">Follow</button>
+          <button type="button" data-camera="orbit">Orbit</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="canvas-stage" id="canvas-stage">
+      <canvas id="viewer-canvas"></canvas>
+      <div class="vp-label" id="label-fpv" style="left: 10px;">FPV</div>
+      <div class="vp-label" id="label-third" style="left: calc(50% + 10px);">3rd Person · Follow</div>
+      <div class="vp-divider" id="vp-divider"></div>
+      <div class="embed-hud mono" id="coords-hud"></div>
+      <div class="overlay" id="standby-overlay">
+        <div class="overlay-title" id="overlay-title">Waiting for a Mineflayer bot...</div>
+        <div class="overlay-sub" id="overlay-sub">
+          Spawn a bot via the Minecraft MCP server and the live dual-camera feed will attach automatically.
+        </div>
+      </div>
+    </div>
+  </div>
+  <script src="viewer.js"></script>
+</body>
+</html>

@@ -37,6 +37,22 @@ export interface BulletinBus {
   postMessage(roomId: string, sender: string, text: string, replyTo?: string | null): Promise<BulletinMessage>;
   /** Optional live feed of every public post on the bulletin. Returns an unsubscribe function. */
   subscribe?(onMessage: (m: BulletinMessage) => void): () => void;
+  /** Optional write-only unified room logging session initializer on Core bulletin-mcp. */
+  initLogSession?(opts: {
+    room_id: string;
+    group_id: string;
+    module: string;
+    member_names: string[];
+  }): Promise<{ roomDir: string; fullLogPath: string } | null>;
+  /** Optional write-only unified room log event forwarder on Core bulletin-mcp. */
+  pushLogEvent?(event: Record<string, unknown>): Promise<void>;
+  /** Optional write-only snapshot persistence forwarder on Core bulletin-mcp. */
+  pushSnapshot?(opts: {
+    room_id: string;
+    group_id: string;
+    module: "graph";
+    snapshot: Record<string, unknown>;
+  }): Promise<void>;
   close?(): Promise<void>;
 }
 
@@ -173,6 +189,67 @@ export class HttpBulletinBus implements BulletinBus {
     };
     void run();
     return () => abort.abort();
+  }
+
+  async initLogSession(opts: {
+    room_id: string;
+    group_id: string;
+    module: string;
+    member_names: string[];
+  }): Promise<{ roomDir: string; fullLogPath: string } | null> {
+    try {
+      const res = await fetch(`${this.baseUrl}/internal/logs/session`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(opts),
+        signal: AbortSignal.timeout(2000),
+      });
+      if (!res.ok) return null;
+      const body = (await res.json()) as {
+        roomDir?: string | null;
+        fullLogPath?: string | null;
+      };
+      if (body.roomDir && body.fullLogPath) {
+        return { roomDir: body.roomDir, fullLogPath: body.fullLogPath };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  async pushLogEvent(event: Record<string, unknown>): Promise<void> {
+    try {
+      await fetch(`${this.baseUrl}/internal/logs/event`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(event),
+        signal: AbortSignal.timeout(1500),
+      });
+    } catch {
+      // Never block simulation progression if logging endpoint is unreachable
+    }
+  }
+
+  async pushSnapshot(opts: {
+    room_id: string;
+    group_id: string;
+    module: "graph";
+    snapshot: Record<string, unknown>;
+  }): Promise<void> {
+    try {
+      await fetch(`${this.baseUrl}/internal/logs/snapshot`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...opts,
+          updated_at: new Date().toISOString(),
+        }),
+        signal: AbortSignal.timeout(2000),
+      });
+    } catch {
+      // Never block simulation progression if snapshot endpoint is unreachable
+    }
   }
 
   async close(): Promise<void> {

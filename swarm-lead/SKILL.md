@@ -73,7 +73,18 @@ To add a new cartridge later, create `modules/<name>/SKILL.md` (plus `mcp-server
        1. Define a reusable MCP-enabled worker subagent once with `define_subagent` (`EnableMCPTools: true`, `EnableWriteTools: false`).
        2. Launch all `N` workers in parallel in one turn using `invoke_subagent` with a distinct `Role` per worker.
        3. Give each worker a **complete, self-contained prompt** containing its `bot_name`/`agent_name`, its assigned `room_id` (when using `bulletin`), the worker skill path, exact `<mcp_servers>` server name(s), specific scope, and expected JSON/report output.
-       4. Wait reactively for subagent responses (do not poll).
+       4. **Register Universal Transcript Logging (ALL Cartridges — Karen, Minecraft, Graph):** Immediately after `invoke_subagent` returns each worker's `logAbsoluteUri`, write `logs/inbox/watch-transcripts.json` via `write_file` so `core/bulletin-mcp` streams every bot's raw LLM thinking, MCP tool calls, private thoughts, and tool results into `logs/rooms/<module>/<YYYY-MM-DD_HHmm>_<room_id_or_runId>/<bot_name>.jsonl` and `full_log.jsonl`:
+          ```json
+          {
+            "room_id": "<room_id_or_runId>",
+            "module": "<karen|minecraft|graph>",
+            "agents": [
+              { "agent_name": "<bot_name>", "transcript_path": "<logAbsoluteUri>" }
+            ]
+          }
+          ```
+          *(For Graph runs, pass `group_id: "<runId>"` and `room_id: "<runId>"` so all edge rooms and bot transcripts share one folder under `logs/rooms/graph/`.)*
+       5. Wait reactively for subagent responses (do not poll).
    - **On Claude Code / OpenCode**:
      - Use the host CLI's native Agent Teams / parallel teammates tool (which inherits `.mcp.json` / `opencode.json` MCP tools directly) with the same self-contained per-worker brief.
 

@@ -11,6 +11,10 @@
   }
 }
 
+html.presenter-mode {
+  font-size: 25px;
+}
+
 .telegram-wallpaper {
   background-color: #f8fafc;
   background-image:

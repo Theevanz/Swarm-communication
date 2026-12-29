@@ -4,6 +4,11 @@ import type {
   TelemetryEvent,
 } from "../types/simulation";
 import { apiUrl, wsUrl } from "../utils/basePath";
+import {
+  buildKarenReplayFrames,
+  type KarenReplayFrame,
+  type ReplayBundlePayload,
+} from "../utils/replayBuilder";
 
 interface SimulationContextValue {
   snapshot: SessionSnapshot | null;
@@ -15,17 +20,48 @@ interface SimulationContextValue {
   toggleExpandedAgent: (agentId: string) => void;
   sendHumanMessage: (text: string, replyToMessageId?: string | null) => Promise<void>;
   clearError: () => void;
+  // Static replay controls
+  isReplay: boolean;
+  replayLoading: boolean;
+  replayError: string | null;
+  replayFrames: KarenReplayFrame[];
+  replayIndex: number;
+  replayPlaying: boolean;
+  replaySpeed: number;
+  toggleReplayPlay: () => void;
+  replayPrev: () => void;
+  replayNext: () => void;
+  replaySeek: (idx: number) => void;
+  replayJumpEnd: () => void;
+  setReplaySpeed: (speed: number) => void;
 }
 
 const SimulationContext = createContext<SimulationContextValue | null>(null);
 
+function getInitialReplayKey(): string | null {
+  if (typeof window === "undefined") return null;
+  const raw = new URLSearchParams(window.location.search).get("replay");
+  return raw && raw.trim() ? raw.trim() : null;
+}
+
 export function SimulationProvider({ children }: { children: React.ReactNode }) {
+  const [replayKey] = useState<string | null>(() => getInitialReplayKey());
+  const isReplay = Boolean(replayKey);
+
   const [snapshot, setSnapshot] = useState<SessionSnapshot | null>(null);
   const [connected, setConnected] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expandedAgentId, setExpandedAgentId] = useState<string | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+
+  // Replay state
+  const [replayLoading, setReplayLoading] = useState<boolean>(isReplay);
+  const [replayError, setReplayError] = useState<string | null>(null);
+  const [replayFrames, setReplayFrames] = useState<KarenReplayFrame[]>([]);
+  const [replayIndex, setReplayIndex] = useState<number>(0);
+  const [replayPlaying, setReplayPlaying] = useState<boolean>(false);
+  const [replaySpeed, setReplaySpeed] = useState<number>(1);
 
   const handleTelemetryEvent = useCallback((event: TelemetryEvent) => {
     switch (event.type) {
@@ -135,14 +171,100 @@ export function SimulationProvider({ children }: { children: React.ReactNode }) 
     }
   }, []);
 
+  // Load static replay bundle when ?replay=<key> is present
   useEffect(() => {
+    if (!replayKey) return;
+    let cancelled = false;
+    setReplayLoading(true);
+    setReplayError(null);
+    setReplayPlaying(false);
+
+    fetch(`/api/bulletin/runs/${encodeURIComponent(replayKey)}/replay`, {
+      cache: "no-store",
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          throw new Error(`Could not load replay (HTTP ${res.status})`);
+        }
+        return (await res.json()) as ReplayBundlePayload;
+      })
+      .then((bundle) => {
+        if (cancelled) return;
+        const frames = buildKarenReplayFrames(bundle);
+        setReplayFrames(frames);
+        if (frames.length > 0) {
+          const endIdx = frames.length - 1;
+          setReplayIndex(endIdx);
+          setSnapshot(frames[endIdx].snapshot);
+        } else {
+          setReplayIndex(0);
+          setSnapshot(null);
+        }
+        setReplayLoading(false);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setReplayError(err instanceof Error ? err.message : String(err));
+        setReplayLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [replayKey]);
+
+  // Sync active replay frame to snapshot + notify Portal parent
+  useEffect(() => {
+    if (!isReplay || replayFrames.length === 0) return;
+    const clamped = Math.max(0, Math.min(replayFrames.length - 1, replayIndex));
+    const frame = replayFrames[clamped];
+    if (!frame) return;
+    setSnapshot(frame.snapshot);
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage(
+        {
+          type: "karen_replay_state",
+          roomId: replayKey,
+          step: clamped,
+          totalSteps: replayFrames.length,
+          isAtEnd: clamped >= replayFrames.length - 1,
+          playing: replayPlaying,
+          snapshot: frame.snapshot,
+          visibleMessageIds: frame.visibleMessageIds,
+        },
+        "*"
+      );
+    }
+  }, [isReplay, replayFrames, replayIndex, replayPlaying, replayKey]);
+
+  // Advance timer when playing static replay
+  useEffect(() => {
+    if (!isReplay || !replayPlaying || replayFrames.length === 0) return;
+    const intervalMs = Math.max(180, Math.round(950 / replaySpeed));
+    const timer = window.setInterval(() => {
+      setReplayIndex((prev) => {
+        const next = prev + 1;
+        if (next >= replayFrames.length - 1) {
+          setReplayPlaying(false);
+          return Math.max(0, replayFrames.length - 1);
+        }
+        return next;
+      });
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [isReplay, replayPlaying, replayFrames.length, replaySpeed]);
+
+  // Live mode: initial state fetch + WebSocket subscription
+  useEffect(() => {
+    if (isReplay) return;
     fetch(apiUrl("api/state"))
       .then((r) => r.json())
       .then((snap: SessionSnapshot) => setSnapshot(snap))
       .catch(() => {});
-  }, []);
+  }, [isReplay]);
 
   useEffect(() => {
+    if (isReplay) return;
     let closed = false;
     let retryTimer: number | undefined;
 
@@ -178,7 +300,7 @@ export function SimulationProvider({ children }: { children: React.ReactNode }) 
       if (retryTimer) window.clearTimeout(retryTimer);
       wsRef.current?.close();
     };
-  }, [handleTelemetryEvent]);
+  }, [isReplay, handleTelemetryEvent]);
 
   const callAction = useCallback(async (url: string, body?: unknown) => {
     setBusy(true);
@@ -209,13 +331,69 @@ export function SimulationProvider({ children }: { children: React.ReactNode }) 
 
   const sendHumanMessage = useCallback(
     async (text: string, replyToMessageId?: string | null) => {
+      if (isReplay) return;
       await callAction(apiUrl("api/chat/human"), {
         text,
         reply_to_message_id: replyToMessageId ?? null,
       });
     },
-    [callAction]
+    [isReplay, callAction]
   );
+
+  const toggleReplayPlay = useCallback(() => {
+    if (replayFrames.length <= 1) return;
+    setReplayPlaying((prev) => {
+      if (prev) return false;
+      setReplayIndex((curr) => (curr >= replayFrames.length - 1 ? 0 : curr));
+      return true;
+    });
+  }, [replayFrames.length]);
+
+  const replayPrev = useCallback(() => {
+    setReplayPlaying(false);
+    setReplayIndex((curr) => Math.max(0, curr - 1));
+  }, []);
+
+  const replayNext = useCallback(() => {
+    setReplayPlaying(false);
+    setReplayIndex((curr) => Math.min(Math.max(0, replayFrames.length - 1), curr + 1));
+  }, [replayFrames.length]);
+
+  const replaySeek = useCallback(
+    (idx: number) => {
+      setReplayPlaying(false);
+      setReplayIndex(Math.max(0, Math.min(Math.max(0, replayFrames.length - 1), idx)));
+    },
+    [replayFrames.length]
+  );
+
+  const replayJumpEnd = useCallback(() => {
+    setReplayPlaying(false);
+    setReplayIndex(Math.max(0, replayFrames.length - 1));
+  }, [replayFrames.length]);
+
+  // Listen for Portal topbar Replay/Pause/Final commands
+  useEffect(() => {
+    if (!isReplay) return;
+    const onMessage = (ev: MessageEvent) => {
+      const data = ev.data as { type?: string; action?: string } | null | undefined;
+      if (!data || data.type !== "portal_replay_command") return;
+      if (data.action === "toggle") {
+        toggleReplayPlay();
+      } else if (data.action === "start") {
+        if (replayFrames.length > 1) {
+          setReplayIndex((curr) => (curr >= replayFrames.length - 1 ? 0 : curr));
+          setReplayPlaying(true);
+        }
+      } else if (data.action === "pause") {
+        setReplayPlaying(false);
+      } else if (data.action === "final") {
+        replayJumpEnd();
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [isReplay, replayFrames.length, toggleReplayPlay, replayJumpEnd]);
 
   return (
     <SimulationContext.Provider
@@ -229,6 +407,19 @@ export function SimulationProvider({ children }: { children: React.ReactNode }) 
         toggleExpandedAgent,
         sendHumanMessage,
         clearError: () => setError(null),
+        isReplay,
+        replayLoading,
+        replayError,
+        replayFrames,
+        replayIndex,
+        replayPlaying,
+        replaySpeed,
+        toggleReplayPlay,
+        replayPrev,
+        replayNext,
+        replaySeek,
+        replayJumpEnd,
+        setReplaySpeed,
       }}
     >
       {children}

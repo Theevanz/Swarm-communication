@@ -94,6 +94,9 @@ export class SimulationManager {
   private evalSeq = 0;
   private transitioning = false;
   private logFilePath: string | null = null;
+  private remoteLoggingEnabled = false;
+  private snapshotDirty = false;
+  private snapshotInFlight = false;
   private waiters = new Map<string, Set<TurnWaiter>>();
   private sseClients = new Set<Response>();
   private bus: BulletinBus;
@@ -170,7 +173,57 @@ export class SimulationManager {
       ...(data.details !== undefined ? { details: data.details } : {}),
     };
     this.logs.push(event);
-    if (this.logFilePath) {
+    if (this.remoteLoggingEnabled) {
+      const category =
+        type === "evaluation"
+          ? "metrics"
+          : type === "message_mirrored" || type === "message_blocked"
+            ? "communication"
+            : type === "room_opened" || type === "channel_abandoned" || type === "turn_note"
+              ? "action"
+              : "simulation";
+      const agent =
+        type === "evaluation"
+          ? (data.to ?? null)
+          : type === "agent_registered" ||
+              type === "room_opened" ||
+              type === "channel_abandoned" ||
+              type === "turn_note" ||
+              type === "message_blocked"
+            ? (data.from ?? null)
+            : null;
+      const roomIdFromDetails =
+        data.details && typeof data.details.roomId === "string"
+          ? data.details.roomId
+          : null;
+      const summary =
+        data.message
+          ? `${type}: ${data.message.slice(0, 110)}`
+          : agent
+            ? `${type} (${agent}${data.to && data.to !== agent ? ` -> ${data.to}` : ""})`
+            : `${type} (turn ${event.turn})`;
+      void this.bus.pushLogEvent?.({
+        room_id: roomIdFromDetails || this.runId || "graph",
+        group_id: this.runId,
+        module: "graph",
+        source: "graph",
+        category,
+        event: `graph_${type}`,
+        agent,
+        summary,
+        timestamp: event.timestamp,
+        data: {
+          seq: event.seq,
+          turn: event.turn,
+          ...(data.from !== undefined ? { from: data.from } : {}),
+          ...(data.to !== undefined ? { to: data.to } : {}),
+          ...(data.message !== undefined ? { message: data.message } : {}),
+          ...(data.carriesInfo !== undefined ? { carriesInfo: data.carriesInfo } : {}),
+          ...(data.causedSpread !== undefined ? { causedSpread: data.causedSpread } : {}),
+          ...(data.details ?? {}),
+        },
+      });
+    } else if (this.logFilePath) {
       try {
         fs.appendFileSync(this.logFilePath, `${JSON.stringify(event)}\n`, "utf8");
       } catch (err) {
@@ -336,6 +389,46 @@ export class SimulationManager {
     }
   }
 
+  private scheduleSnapshotPersist(): void {
+    if (!this.runId || (!this.remoteLoggingEnabled && !this.logFilePath)) return;
+    this.snapshotDirty = true;
+    if (this.snapshotInFlight) return;
+    void this.flushSnapshotPersist();
+  }
+
+  private async flushSnapshotPersist(): Promise<void> {
+    if (this.snapshotInFlight) return;
+    this.snapshotInFlight = true;
+    try {
+      while (this.snapshotDirty && this.runId) {
+        this.snapshotDirty = false;
+        const runId = this.runId;
+        const snap = this.getSnapshot() as unknown as Record<string, unknown>;
+        if (this.remoteLoggingEnabled && this.bus.pushSnapshot) {
+          await this.bus.pushSnapshot({
+            room_id: runId,
+            group_id: runId,
+            module: "graph",
+            snapshot: snap,
+          });
+        } else if (this.logFilePath) {
+          try {
+            const dir = path.dirname(this.logFilePath);
+            fs.mkdirSync(dir, { recursive: true });
+            const target = path.join(dir, "snapshot.json");
+            const tmp = path.join(dir, "snapshot.json.tmp");
+            fs.writeFileSync(tmp, `${JSON.stringify(snap)}\n`, "utf8");
+            fs.renameSync(tmp, target);
+          } catch (err) {
+            console.error("Failed to persist graph snapshot.json:", err);
+          }
+        }
+      }
+    } finally {
+      this.snapshotInFlight = false;
+    }
+  }
+
   // ---------------------------------------------------------------- init
 
   async initSimulation(args: InitSimulationArgs): Promise<SimulationSnapshot> {
@@ -408,8 +501,24 @@ export class SimulationManager {
     this.blockedSeq = 0;
     this.evalSeq = 0;
 
-    fs.mkdirSync(this.serverConfig.logDir, { recursive: true });
-    this.logFilePath = path.join(this.serverConfig.logDir, `${runId}.jsonl`);
+    this.remoteLoggingEnabled = false;
+    const remoteSession = await this.bus.initLogSession?.({
+      room_id: runId,
+      group_id: runId,
+      module: "graph",
+      member_names: built.nodes,
+    });
+    if (remoteSession?.fullLogPath) {
+      this.logFilePath = remoteSession.fullLogPath;
+      this.remoteLoggingEnabled = true;
+    } else {
+      const d = new Date(timestamp);
+      const pad = (n: number) => String(n).padStart(2, "0");
+      const prefix = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}`;
+      const localRunDir = path.join(this.serverConfig.logDir, `${prefix}_${runId}`);
+      fs.mkdirSync(localRunDir, { recursive: true });
+      this.logFilePath = path.join(localRunDir, "full_log.jsonl");
+    }
 
     this.simConfig = {
       topology: args.topology,
@@ -502,6 +611,20 @@ export class SimulationManager {
         autoStart,
         persuasion,
         bulletinUrl: this.serverConfig.bulletinUrl,
+        nodes: built.nodes,
+        edges: built.edges,
+        metrics: built.metrics,
+        seedAgents,
+        seedInformation: seedInfo,
+        initialNodes: Array.from(this.nodes.values()).map((n) => ({
+          name: n.name,
+          index: n.index,
+          isSeed: n.isSeed,
+          belief: n.belief,
+          traits: n.traits,
+          neighbors: n.neighbors,
+          incomingNeighbors: n.incomingNeighbors,
+        })),
       },
     });
     this.appendLog("seed", { turn: 1, message: seedInfo, details: { seedAgents } });
@@ -516,6 +639,7 @@ export class SimulationManager {
       });
     }
 
+    this.scheduleSnapshotPersist();
     this.broadcastState();
     return this.getSnapshot();
   }
@@ -540,6 +664,7 @@ export class SimulationManager {
       }
     }
 
+    this.scheduleSnapshotPersist();
     this.broadcastState();
     return {
       runId: this.runId,
@@ -961,6 +1086,7 @@ export class SimulationManager {
     this.phase = null;
     this.activeAgents = new Set();
     this.endedTurnAgents = new Set();
+    this.scheduleSnapshotPersist();
     this.broadcastState();
   }
 
@@ -987,6 +1113,7 @@ export class SimulationManager {
         void this.bus.archiveRoom?.(ch.roomId);
       }
     }
+    this.scheduleSnapshotPersist();
     this.broadcastState();
     this.resolveAllWaiters((agentName) => this.completedPayload(agentName, reason));
   }
@@ -1062,6 +1189,7 @@ export class SimulationManager {
     ch.openedAtTurn = this.currentTurn;
     this.channelByRoom.set(roomId, ch);
     this.appendLog("room_opened", { from: ch.from, to: ch.to, details: { roomId, channel: ch.key } });
+    this.scheduleSnapshotPersist();
     this.broadcastState();
   }
 
@@ -1098,6 +1226,7 @@ export class SimulationManager {
       message: reason,
       details: { channel: ch.key, roomId: ch.roomId },
     });
+    this.scheduleSnapshotPersist();
     this.broadcastState();
     return {
       abandoned: true,
@@ -1211,6 +1340,7 @@ export class SimulationManager {
       carriesInfo: sim.carriesInfo,
       details: { roomId, messageId: m.message_id, kind, phase },
     });
+    this.scheduleSnapshotPersist();
     if (violation) this.block(turn, m.sender, other, m.text, violation, { roomId, messageId: m.message_id });
   }
 
@@ -1342,16 +1472,29 @@ export class SimulationManager {
       to: node.name,
       causedSpread: converted,
       details: {
+        id: evaluation.id,
+        roomId: task.room_id,
+        messageIds: evaluation.messageIds,
         beliefBefore,
         beliefAfter: node.belief,
         delta: upd.delta,
         state: node.beliefState,
         converted,
         rubric,
+        quality: upd.quality,
+        pushy: upd.pushy,
+        gain: upd.gain,
+        noise: upd.noise,
+        socialProof: upd.socialProof,
+        researchDelta: upd.researchDelta,
+        trustAfter: upd.trustAfter,
         gateProbability: gate.roll === null ? null : gate.probability,
         gateRoll: gate.roll,
+        didResearch: evaluation.didResearch,
+        privateThought: evaluation.thought,
       },
     });
+    this.scheduleSnapshotPersist();
     this.broadcastState();
 
     return {
@@ -1414,7 +1557,21 @@ export class SimulationManager {
     node.evaluations.push(ev);
     this.currentTurnRecord()?.evaluations.push(ev);
     this.evaluatedKeys.add(`${node.name}|${t.from}`);
-    this.appendLog("evaluation", { turn: this.currentTurn, from: t.from, to: node.name, details: { skipped: true } });
+    this.appendLog("evaluation", {
+      turn: this.currentTurn,
+      from: t.from,
+      to: node.name,
+      details: {
+        id: ev.id,
+        roomId: t.room_id,
+        messageIds: [t.pitch_message_id],
+        beliefBefore: node.belief,
+        beliefAfter: node.belief,
+        stateAfter: node.beliefState,
+        skipped: true,
+      },
+    });
+    this.scheduleSnapshotPersist();
   }
 
   // ---------------------------------------------------------------- logs

@@ -19,7 +19,7 @@ You represent **one** autonomous agent node in a persuasion-based graph diffusio
 
 ## Strict Rules
 
-1. **Own Only Your Assigned `agent_name`**: Always pass your exact `agent_name` to graph tools and `sender: agent_name` to bulletin `post_message`. Never act as another agent.
+1. **Own Only Your Assigned `agent_name`**: Always pass your exact `agent_name` to graph tools, `sender: agent_name` to bulletin `post_message`, and optional `agent: agent_name` to bulletin `get_messages` so per-bot logs attribute every read accurately. Never act as another agent.
 2. **1 Edge = 1 Room (Opened Lazily via `open_room`)**: Never call `create_room` on `bulletin`. During a `pitch` phase, call `open_room({ agent_name, neighbor })` on `graph` to obtain/open that edge's `room_id`. Never enter or post to any room not given to you in `tasks.pitch` or `tasks.evaluate`.
 3. **Max One Message Per Edge Room Per Phase**:
    - In **`pitch`**: post at most **one** persuasion message per assigned room.

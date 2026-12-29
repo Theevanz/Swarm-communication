@@ -22,7 +22,7 @@ All LLM reasoning happens in you.
    - Every message you post via `bulletin.post_message` is **automatically mirrored** into Minecraft chat by `minecraft-mcp-server` as `[bulletin] <text>` under your bot's name so the human player can watch you talk in real time. Keep posts natural, concise, and human-like (~1–2 sentences, ideally under 200 characters so they display cleanly on one MC chat line).
    - Anything a human player types in Minecraft chat (or `/msg`) is automatically forwarded into your `room_id` under their Minecraft username, waking `wait_for_messages`.
 2. **Own Only Your Assigned Bot & Room:**
-   - Always pass your exact `bot_name` to every `minecraft` tool call and your exact `room_id` + `sender: bot_name` to every `bulletin` call.
+   - Always pass your exact `bot_name` to every `minecraft` tool call and your exact `room_id` + `sender: bot_name` (and optional `agent: bot_name` on `get_messages` / `get_room_info`) to every `bulletin` call so room logs attribute every read accurately.
    - Never call `create_room` or `bind_bulletin_room` as a worker (Coordinator only).
 3. **Never Guess World State:**
    - Always call `observe` (and `scan_area` for build zones) before assuming coordinates, `lookingAt`, `gameMode`, terrain height, or inventory contents.

@@ -15,25 +15,88 @@ import {
 } from "./actions.js";
 import type { BotManager } from "./bot-manager.js";
 import type { BulletinBridge } from "./bulletin-bridge.js";
+import type { MinecraftRoomLogger, MinecraftSessionTracker } from "./room-logger.js";
+import type { ViewerManager } from "./viewer-manager.js";
 import { errResult, okResult, ToolError } from "./types.js";
 
 /**
- * Wraps every MCP tool handler with uniform JSON serialization and structured
- * error responses. Phase 2 telemetry/JSONL logging middleware can hook here.
+ * Wraps every MCP tool handler with uniform JSON serialization, structured
+ * error responses, and unified per-room JSONL action logging.
  */
 function wrapToolHandler<Args>(
-  _toolName: string,
-  fn: (args: Args) => Promise<unknown>
+  toolName: string,
+  fn: (args: Args) => Promise<unknown>,
+  ctx?: {
+    bulletinBridge: BulletinBridge;
+    botManager: BotManager;
+    roomLogger?: MinecraftRoomLogger;
+    sessionTracker?: MinecraftSessionTracker;
+  }
 ): (args: Args) => Promise<CallToolResult> {
   return async (args: Args) => {
+    const startedAt = Date.now();
+    const argsRecord =
+      args && typeof args === "object" ? (args as Record<string, unknown>) : {};
+    const botName =
+      typeof argsRecord.bot_name === "string" && argsRecord.bot_name.trim()
+        ? argsRecord.bot_name.trim()
+        : null;
+    const roomId =
+      (typeof argsRecord.room_id === "string" && argsRecord.room_id.trim()
+        ? argsRecord.room_id.trim()
+        : null) ??
+      ctx?.bulletinBridge.getStatus().effectiveRoomId ??
+      "default";
+
     try {
       const result = await fn(args);
+      const durationMs = Date.now() - startedAt;
+      ctx?.roomLogger?.logEvent({
+        room_id: roomId,
+        source: "minecraft",
+        category: "action",
+        event: `mc_${toolName}`,
+        agent: botName,
+        summary: `${botName ? `${botName}: ` : ""}${toolName} ok (${durationMs}ms)`,
+        data: {
+          tool: toolName,
+          args: argsRecord,
+          ok: true,
+          duration_ms: durationMs,
+          result,
+        },
+      });
+      if (toolName === "bind_bulletin_room") {
+        const effective = ctx?.bulletinBridge.getStatus().effectiveRoomId;
+        if (effective) {
+          ctx?.sessionTracker?.syncBots(effective, ctx.botManager.listBots());
+        }
+      } else {
+        ctx?.sessionTracker?.recordToolResult(roomId, toolName, botName, result, true);
+      }
       return okResult(result);
     } catch (err) {
+      const durationMs = Date.now() - startedAt;
+      const message = err instanceof Error ? err.message : String(err);
+      ctx?.roomLogger?.logEvent({
+        room_id: roomId,
+        source: "minecraft",
+        category: "action",
+        event: `mc_${toolName}`,
+        agent: botName,
+        summary: `${botName ? `${botName}: ` : ""}${toolName} failed (${durationMs}ms): ${message.slice(0, 100)}`,
+        data: {
+          tool: toolName,
+          args: argsRecord,
+          ok: false,
+          duration_ms: durationMs,
+          error: message,
+        },
+      });
+      ctx?.sessionTracker?.recordToolResult(roomId, toolName, botName, null, false);
       if (err instanceof ToolError) {
         return errResult(err.message, err.hint, err.details);
       }
-      const message = err instanceof Error ? err.message : String(err);
       return errResult(
         message,
         "Unexpected Mineflayer error; inspect bot status with observe or list_bots and respawn if needed."
@@ -51,11 +114,18 @@ const botNameSchema = z
 /**
  * Creates an McpServer instance bound to the shared BotManager registry and BulletinBridge.
  */
-export function createMcpServer(botManager: BotManager, bulletinBridge: BulletinBridge): McpServer {
+export function createMcpServer(
+  botManager: BotManager,
+  bulletinBridge: BulletinBridge,
+  viewerManager: ViewerManager,
+  roomLogger?: MinecraftRoomLogger,
+  sessionTracker?: MinecraftSessionTracker
+): McpServer {
   const server = new McpServer({
     name: "minecraft-mcp-server",
     version: "0.1.0",
   });
+  const wrapCtx = { bulletinBridge, botManager, roomLogger, sessionTracker };
 
   server.registerTool(
     "spawn_bot",
@@ -69,7 +139,8 @@ export function createMcpServer(botManager: BotManager, bulletinBridge: Bulletin
       },
     },
     wrapToolHandler("spawn_bot", async ({ bot_name, host, port }) =>
-      botManager.spawnBot(bot_name, { host, port })
+      botManager.spawnBot(bot_name, { host, port }),
+      wrapCtx
     )
   );
 
@@ -82,7 +153,8 @@ export function createMcpServer(botManager: BotManager, bulletinBridge: Bulletin
       },
     },
     wrapToolHandler("disconnect_bot", async ({ bot_name }) =>
-      botManager.disconnectBot(bot_name)
+      botManager.disconnectBot(bot_name),
+      wrapCtx
     )
   );
 
@@ -95,7 +167,7 @@ export function createMcpServer(botManager: BotManager, bulletinBridge: Bulletin
     wrapToolHandler("list_bots", async () => ({
       count: botManager.listBots().length,
       bots: botManager.listBots(),
-    }))
+    }), wrapCtx)
   );
 
   server.registerTool(
@@ -124,7 +196,7 @@ export function createMcpServer(botManager: BotManager, bulletinBridge: Bulletin
           .describe("Optional MC chat display prefix (default '[bulletin] ')."),
       },
     },
-    wrapToolHandler("bind_bulletin_room", async (args) => bulletinBridge.bindRoom(args))
+    wrapToolHandler("bind_bulletin_room", async (args) => bulletinBridge.bindRoom(args), wrapCtx)
   );
 
   server.registerTool(
@@ -143,7 +215,7 @@ export function createMcpServer(botManager: BotManager, bulletinBridge: Bulletin
           .describe("Block scan radius around the bot (2-24, default 8)."),
       },
     },
-    wrapToolHandler("observe", async (args) => observe(botManager, args))
+    wrapToolHandler("observe", async (args) => observe(botManager, args), wrapCtx)
   );
 
   server.registerTool(
@@ -174,7 +246,7 @@ export function createMcpServer(botManager: BotManager, bulletinBridge: Bulletin
           .describe("Allow the bot to dig obstacles while pathfinding (default false)."),
       },
     },
-    wrapToolHandler("go_to", async (args) => goTo(botManager, args))
+    wrapToolHandler("go_to", async (args) => goTo(botManager, args), wrapCtx)
   );
 
   server.registerTool(
@@ -190,7 +262,7 @@ export function createMcpServer(botManager: BotManager, bulletinBridge: Bulletin
           .describe("Target equipment slot (default hand)."),
       },
     },
-    wrapToolHandler("equip_item", async (args) => equipItem(botManager, args))
+    wrapToolHandler("equip_item", async (args) => equipItem(botManager, args), wrapCtx)
   );
 
   server.registerTool(
@@ -206,7 +278,7 @@ export function createMcpServer(botManager: BotManager, bulletinBridge: Bulletin
         block_name: z.string().min(1).describe("Block item name in inventory (e.g., oak_planks)."),
       },
     },
-    wrapToolHandler("place_block", async (args) => placeBlock(botManager, args))
+    wrapToolHandler("place_block", async (args) => placeBlock(botManager, args), wrapCtx)
   );
 
   server.registerTool(
@@ -234,7 +306,7 @@ export function createMcpServer(botManager: BotManager, bulletinBridge: Bulletin
           .describe("Sort placements by ascending Y before placing (default true)."),
       },
     },
-    wrapToolHandler("place_blocks", async (args) => placeBlocks(botManager, args))
+    wrapToolHandler("place_blocks", async (args) => placeBlocks(botManager, args), wrapCtx)
   );
 
   server.registerTool(
@@ -248,7 +320,7 @@ export function createMcpServer(botManager: BotManager, bulletinBridge: Bulletin
         z: z.number().int().describe("Target block Z coordinate."),
       },
     },
-    wrapToolHandler("dig_block", async (args) => digBlock(botManager, args))
+    wrapToolHandler("dig_block", async (args) => digBlock(botManager, args), wrapCtx)
   );
 
   server.registerTool(
@@ -275,7 +347,7 @@ export function createMcpServer(botManager: BotManager, bulletinBridge: Bulletin
           .describe("Search radius in blocks (4-64, default 32)."),
       },
     },
-    wrapToolHandler("collect_blocks", async (args) => collectBlocks(botManager, args))
+    wrapToolHandler("collect_blocks", async (args) => collectBlocks(botManager, args), wrapCtx)
   );
 
   server.registerTool(
@@ -295,7 +367,7 @@ export function createMcpServer(botManager: BotManager, bulletinBridge: Bulletin
           .describe("Number of craft operations to perform (default 1)."),
       },
     },
-    wrapToolHandler("craft_item", async (args) => craftItem(botManager, args))
+    wrapToolHandler("craft_item", async (args) => craftItem(botManager, args), wrapCtx)
   );
 
   server.registerTool(
@@ -318,7 +390,7 @@ export function createMcpServer(botManager: BotManager, bulletinBridge: Bulletin
           .describe("When true, places only the horizontal perimeter walls of each Y layer."),
       },
     },
-    wrapToolHandler("fill_blocks", async (args) => fillBlocks(botManager, args))
+    wrapToolHandler("fill_blocks", async (args) => fillBlocks(botManager, args), wrapCtx)
   );
 
   server.registerTool(
@@ -340,7 +412,27 @@ export function createMcpServer(botManager: BotManager, bulletinBridge: Bulletin
           .describe("Include air/cave_air/void_air coordinates in blocks array (default false)."),
       },
     },
-    wrapToolHandler("scan_area", async (args) => scanArea(botManager, args))
+    wrapToolHandler("scan_area", async (args) => scanArea(botManager, args), wrapCtx)
+  );
+
+  server.registerTool(
+    "get_viewer_info",
+    {
+      description:
+        "Get live remote-viewer status, dual FPV + 3rd-person web viewer URLs (direct and Portal embed), Socket.IO feed contract, and watchable bot versions (including 1.21.6 -> 1.21.4 block-state remapping status). Zero PNG files are saved to disk.",
+      inputSchema: {
+        bot_name: z
+          .string()
+          .min(3)
+          .max(16)
+          .optional()
+          .describe("Optional bot username to generate pre-targeted viewer URLs for."),
+      },
+    },
+    wrapToolHandler("get_viewer_info", async ({ bot_name }) =>
+      viewerManager.getBotViewerInfo(bot_name),
+      wrapCtx
+    )
   );
 
   return server;

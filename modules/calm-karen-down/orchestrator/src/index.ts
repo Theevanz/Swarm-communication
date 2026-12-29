@@ -7,6 +7,7 @@ import { loadConfig, type OrchestratorConfig } from "./config.js";
 import { createLlmProvider } from "./llm/provider.js";
 import { GroupChatMcpClient } from "./mcpClient.js";
 import { loadPersonaBank } from "./personaSampler.js";
+import { RoomLoggerClient } from "./roomLoggerClient.js";
 import { SimulationOrchestrator } from "./stateMachine.js";
 import { formatExportMarkdown, TelemetryBus } from "./telemetryBus.js";
 import { TelemetryInboxWatcher } from "./telemetryInbox.js";
@@ -91,6 +92,7 @@ export async function createOrchestratorServer(
   const bank = loadPersonaBank(config.personaBankPath);
   const llm = createLlmProvider(config);
   const mcpClient = new GroupChatMcpClient(config.mcpServerUrl);
+  const roomLogger = new RoomLoggerClient(config.mcpServerUrl);
 
   const orchestrator = new SimulationOrchestrator({
     config,
@@ -121,8 +123,96 @@ export async function createOrchestratorServer(
       const parsed = watchTranscriptsSchema.safeParse(raw);
       return parsed.success ? parsed.data : null;
     },
+    onWatchTranscripts: (targetRoomId, agents) => {
+      if (targetRoomId) {
+        roomLogger.registerWatchTranscripts(targetRoomId, agents);
+      }
+    },
   });
-  const unsubscribeBus = telemetryBus.onBroadcast(() => telemetryInbox.scheduleStateFlush());
+  let lastLoggedSnapshotKey: string | null = null;
+  const unsubscribeBus = telemetryBus.onBroadcast((event) => {
+    telemetryInbox.scheduleStateFlush();
+    const snap = orchestrator.getSnapshot();
+    const roomId = snap.room_id;
+    if (!roomId) return;
+
+    if (event.type === "agent_thought") {
+      const p = event.payload;
+      roomLogger.logEvent({
+        room_id: roomId,
+        source: "karen",
+        category: "thinking",
+        event: "private_thought",
+        agent: p.agent_name,
+        dedupeKey: `thought:${p.entry_id}`,
+        summary: p.thought_preview || `${p.agent_name} ${p.decision}`,
+        timestamp: p.timestamp,
+        data: p as unknown as Record<string, unknown>,
+      });
+    } else if (event.type === "agent_status") {
+      const p = event.payload;
+      roomLogger.logEvent({
+        room_id: roomId,
+        source: "karen",
+        category: "status",
+        event: "agent_status",
+        agent: p.agent_name,
+        summary: `${p.agent_name}: ${p.status}${p.thought_preview ? ` — ${p.thought_preview}` : ""}`,
+        timestamp: p.updated_at,
+        data: p as unknown as Record<string, unknown>,
+      });
+    } else if (event.type === "karen_metrics") {
+      const p = event.payload;
+      const ts = new Date().toISOString();
+      roomLogger.logEvent({
+        room_id: roomId,
+        source: "karen",
+        category: "metrics",
+        event: "karen_metrics",
+        agent: p.karen_name,
+        summary: `${p.karen_name} conviction=${p.conviction_score}% anger=${p.anger_level}/10 (${p.simulation_status}${p.end_reason ? `:${p.end_reason}` : ""})`,
+        timestamp: ts,
+        data: p as unknown as Record<string, unknown>,
+      });
+      if (p.simulation_status === "completed" && snap.agents.length > 0) {
+        const key = `${snap.session_id}:completed:${snap.agents.length}:${snap.scenario.claim}`;
+        if (key !== lastLoggedSnapshotKey) {
+          lastLoggedSnapshotKey = key;
+          roomLogger.logEvent({
+            room_id: roomId,
+            source: "karen",
+            category: "simulation",
+            event: "karen_session_snapshot",
+            agent: null,
+            summary: `Karen session completed: ${snap.scenario.group_name} (${snap.agents.length} agents)`,
+            timestamp: ts,
+            data: snap as unknown as Record<string, unknown>,
+          });
+        }
+      }
+    } else if (event.type === "session_snapshot") {
+      const p = event.payload;
+      if (p.agents.length > 0) {
+        const key = `${p.session_id}:${p.status}:${p.agents.length}:${p.scenario.claim}`;
+        if (key !== lastLoggedSnapshotKey) {
+          lastLoggedSnapshotKey = key;
+          roomLogger.logEvent({
+            room_id: roomId,
+            source: "karen",
+            category: "simulation",
+            event: "karen_session_snapshot",
+            agent: null,
+            summary: `Karen session ${p.status}: ${p.scenario.group_name} (${p.agents.length} agents)`,
+            data: p as unknown as Record<string, unknown>,
+          });
+        }
+      }
+    }
+
+    if (snap.agents.length > 0) {
+      roomLogger.pushSnapshot(roomId, snap);
+    }
+  });
 
   // Boot cleanly in observer mode waiting for /swarm (and mirror any external /swarm MCP posts/resets)
   await orchestrator.initEmptySwarmSession();
@@ -297,6 +387,9 @@ export async function createOrchestratorServer(
     }
     const targetRoomId = parsed.data.room_id ?? orchestrator.getSnapshot().room_id;
     transcriptWatcher.watch(targetRoomId, parsed.data.agents);
+    if (targetRoomId) {
+      roomLogger.registerWatchTranscripts(targetRoomId, parsed.data.agents);
+    }
     res.json({ ok: true, watching: parsed.data.agents.length });
   });
 

@@ -61,8 +61,11 @@
         <div class="panel-title-group">
           <h2>Persuasion &amp; Bulletin Graph</h2>
           <span class="turn-banner" id="graph-turn-label">Turn 0</span>
+          <span class="badge badge-replay" id="replay-badge" style="display: none;">Static Replay</span>
+          <span class="badge badge-convinced embed-only" id="embed-convinced-pill">Convinced 0/0</span>
         </div>
         <div class="graph-controls">
+          <button class="btn btn-xs btn-secondary embed-only" id="embed-start-btn" style="display: none;">Start Turn 2</button>
           <div class="segmented" role="group" aria-label="Graph Layout">
             <button class="seg-btn active" id="layout-ring" data-layout="ring">Ring</button>
             <button class="seg-btn" id="layout-force" data-layout="force">Force</button>
@@ -82,7 +85,7 @@
         <span class="legend-item"><span class="swatch-line swatch-edge-persuading"></span>Persuading</span>
         <span class="legend-item"><span class="swatch-line swatch-edge-converted"></span>Converted</span>
         <span class="legend-item"><span class="swatch-line swatch-edge-abandoned"></span>Abandoned</span>
-        <span class="legend-hint">Drag nodes • Click node = Private Mind • Click edge = Bulletin Room</span>
+        <span class="legend-hint" id="legend-hint">Drag nodes • Click node = Private Mind • Click edge = Bulletin Room</span>
       </div>
 
       <div class="graph-stage" id="graph-stage">
@@ -118,7 +121,7 @@
           <button class="btn btn-xs btn-ghost" id="btn-prev-turn">◀ Prev</button>
           <button class="btn btn-xs btn-ghost" id="btn-next-turn">Next ▶</button>
           <button class="btn btn-xs btn-secondary" id="btn-replay">▶ Replay</button>
-          <label class="follow-toggle">
+          <label class="follow-toggle" id="follow-live-label">
             <input type="checkbox" id="chk-follow-live" checked />
             <span>Follow Live</span>
           </label>

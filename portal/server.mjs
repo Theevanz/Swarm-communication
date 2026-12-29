@@ -17,6 +17,11 @@ const UPSTREAMS = {
   karen: (process.env.KAREN_ORCHESTRATOR_URL ?? "http://127.0.0.1:3004").replace(/\/+$/, ""),
 };
 
+const STATIC_FALLBACKS = {
+  graph: path.resolve(__dirname, "../modules/graph-information-spread/web"),
+  karen: path.resolve(__dirname, "../modules/calm-karen-down/web/dist"),
+};
+
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
@@ -26,6 +31,9 @@ const MIME_TYPES = {
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+  ".woff": "font/woff",
+  ".map": "application/json; charset=utf-8",
 };
 
 function sendJson(res, status, data) {
@@ -72,14 +80,14 @@ function resolveProxyTarget(reqUrl) {
   }
   if (p.startsWith("/apps/karen/")) {
     const rest = p.slice("/apps/karen".length) || "/";
-    return { base: UPSTREAMS.karen, targetPath: `${rest}${search}` };
+    return { base: UPSTREAMS.karen, targetPath: `${rest}${search}`, fallbackDir: STATIC_FALLBACKS.karen, fallbackRel: rest };
   }
   if (p === "/apps/graph") {
     return { redirect: "/apps/graph/" };
   }
   if (p.startsWith("/apps/graph/")) {
     const rest = p.slice("/apps/graph".length) || "/";
-    return { base: UPSTREAMS.graph, targetPath: `${rest}${search}` };
+    return { base: UPSTREAMS.graph, targetPath: `${rest}${search}`, fallbackDir: STATIC_FALLBACKS.graph, fallbackRel: rest };
   }
   if (p === "/apps/minecraft") {
     return { redirect: "/apps/minecraft/" };
@@ -91,7 +99,37 @@ function resolveProxyTarget(reqUrl) {
   return null;
 }
 
-function proxyHttp(req, res, targetBase, targetPath) {
+function tryServeFallbackStatic(res, fallbackDir, fallbackRel) {
+  if (!fallbackDir || !fs.existsSync(fallbackDir)) return false;
+  const relPath = decodeURIComponent(fallbackRel || "/");
+  // Never serve HTML fallback for API, SSE, or WebSocket requests
+  if (
+    relPath.startsWith("/api/") ||
+    relPath === "/api" ||
+    relPath.startsWith("/events") ||
+    relPath.startsWith("/ws") ||
+    relPath.startsWith("/mcp")
+  ) {
+    return false;
+  }
+  let normalized = path.normalize(path.join(fallbackDir, relPath === "/" ? "/index.html" : relPath));
+  if (!normalized.startsWith(fallbackDir)) return false;
+  if (!fs.existsSync(normalized) || fs.statSync(normalized).isDirectory()) {
+    if (!path.extname(relPath)) {
+      normalized = path.join(fallbackDir, "index.html");
+    } else {
+      return false;
+    }
+  }
+  if (!fs.existsSync(normalized)) return false;
+  const ext = path.extname(normalized).toLowerCase();
+  const mime = MIME_TYPES[ext] || "application/octet-stream";
+  res.writeHead(200, { "Content-Type": mime });
+  fs.createReadStream(normalized).pipe(res);
+  return true;
+}
+
+function proxyHttp(req, res, targetBase, targetPath, fallbackOpts = null) {
   const targetUrl = new URL(targetPath, targetBase);
   const headers = { ...req.headers };
   delete headers.host;
@@ -118,6 +156,13 @@ function proxyHttp(req, res, targetBase, targetPath) {
 
   proxyReq.on("error", (err) => {
     if (!res.headersSent) {
+      if (
+        fallbackOpts?.fallbackDir &&
+        req.method === "GET" &&
+        tryServeFallbackStatic(res, fallbackOpts.fallbackDir, fallbackOpts.fallbackRel)
+      ) {
+        return;
+      }
       sendJson(res, 502, {
         error: "Upstream service unavailable",
         upstream: targetBase,
@@ -194,7 +239,10 @@ const server = http.createServer(async (req, res) => {
       res.end();
       return;
     }
-    proxyHttp(req, res, proxyTarget.base, proxyTarget.targetPath);
+    proxyHttp(req, res, proxyTarget.base, proxyTarget.targetPath, {
+      fallbackDir: proxyTarget.fallbackDir || null,
+      fallbackRel: proxyTarget.fallbackRel || null,
+    });
     return;
   }
 
@@ -214,6 +262,9 @@ server.on("upgrade", (req, clientSocket, head) => {
   } else if (parsed.pathname.startsWith("/apps/graph/")) {
     targetBase = UPSTREAMS.graph;
     targetPath = `${parsed.pathname.slice("/apps/graph".length) || "/"}${parsed.search}`;
+  } else if (parsed.pathname.startsWith("/apps/minecraft/")) {
+    targetBase = UPSTREAMS.minecraft;
+    targetPath = `${parsed.pathname.slice("/apps/minecraft".length) || "/"}${parsed.search}`;
   }
 
   if (!targetBase) {

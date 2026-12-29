@@ -19,6 +19,10 @@ export interface TelemetryInboxWatcherOptions {
   validateWatchTranscripts: (
     raw: unknown
   ) => { room_id?: string; agents: WatchedTranscriptTarget[] } | null;
+  onWatchTranscripts?: (
+    roomId: string | null,
+    agents: WatchedTranscriptTarget[]
+  ) => void;
   pollIntervalMs?: number;
 }
 
@@ -50,6 +54,10 @@ export class TelemetryInboxWatcher {
   private readonly inboxDir: string;
   private readonly orchestrator: SimulationOrchestrator;
   private readonly transcriptWatcher: TranscriptWatcher;
+  private readonly onWatchTranscripts?: (
+    roomId: string | null,
+    agents: WatchedTranscriptTarget[]
+  ) => void;
   private readonly validateSession: TelemetryInboxWatcherOptions["validateSession"];
   private readonly validateStatuses: TelemetryInboxWatcherOptions["validateStatuses"];
   private readonly validateWatchTranscripts: TelemetryInboxWatcherOptions["validateWatchTranscripts"];
@@ -75,6 +83,7 @@ export class TelemetryInboxWatcher {
     this.inboxDir = opts.inboxDir;
     this.orchestrator = opts.orchestrator;
     this.transcriptWatcher = opts.transcriptWatcher;
+    this.onWatchTranscripts = opts.onWatchTranscripts;
     this.validateSession = opts.validateSession;
     this.validateStatuses = opts.validateStatuses;
     this.validateWatchTranscripts = opts.validateWatchTranscripts;
@@ -186,6 +195,7 @@ export class TelemetryInboxWatcher {
 
     const targetRoomId = validated.room_id ?? this.orchestrator.getSnapshot().room_id;
     this.transcriptWatcher.watch(targetRoomId, validated.agents);
+    this.onWatchTranscripts?.(targetRoomId, validated.agents);
   }
 
   private async checkEventsFile(): Promise<void> {
@@ -278,6 +288,7 @@ export class TelemetryInboxWatcher {
         if (validated) {
           const targetRoomId = validated.room_id ?? this.orchestrator.getSnapshot().room_id;
           this.transcriptWatcher.watch(targetRoomId, validated.agents);
+          this.onWatchTranscripts?.(targetRoomId, validated.agents);
         }
         break;
       }

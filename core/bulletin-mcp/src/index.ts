@@ -5,10 +5,17 @@ import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { BulletinRoomStore } from "./store.js";
 import { createBulletinMcpServer } from "./tools.js";
+import { UniversalTranscriptWatcher } from "./transcriptWatcher.js";
 import {
   createRoomBodySchema,
+  internalLogEventBodySchema,
+  internalLogSessionBodySchema,
+  internalLogSnapshotBodySchema,
+  internalWatchTranscriptsBodySchema,
+  postRoomMessageBodySchema,
   resetRoomBodySchema,
   RoomError,
+  savePovScreenshotBodySchema,
   updateRoomBodySchema,
 } from "./types.js";
 
@@ -17,8 +24,11 @@ const HOST = process.env.HOST ?? "0.0.0.0";
 const DEFAULT_ROOM_NAME = process.env.DEFAULT_ROOM_NAME ?? "Lobby";
 
 export const store = new BulletinRoomStore(DEFAULT_ROOM_NAME, []);
+export const transcriptWatcher = new UniversalTranscriptWatcher(store.getRoomLogger(), {
+  inboxDir: store.getLogInboxDir(),
+});
 export const app = express();
-app.use(express.json());
+app.use(express.json({ limit: "5mb" }));
 
 // Enable CORS for local portal & module UI development
 app.use((req: Request, res: Response, next: NextFunction) => {
@@ -78,6 +88,8 @@ app.get("/health", (_req: Request, res: Response) => {
     eventCount: store.getEventCount(),
     logDir: store.getLogDir(),
     logFilePath: store.getLogFilePath(),
+    roomsLogDir: store.getRoomsLogDir(),
+    logInboxDir: store.getLogInboxDir(),
     room: store.getInfo(),
   });
 });
@@ -204,6 +216,34 @@ app.get("/api/rooms/:roomId", (req: Request, res: Response) => {
   }
 });
 
+app.post("/api/rooms/:roomId/messages", (req: Request, res: Response) => {
+  const roomId = Array.isArray(req.params.roomId) ? req.params.roomId[0] : req.params.roomId;
+  const parsed = postRoomMessageBodySchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({
+      error: "Invalid message payload",
+      details: parsed.error.flatten(),
+    });
+    return;
+  }
+  try {
+    const message = store.addMessage(
+      parsed.data.sender?.trim() || "You",
+      parsed.data.text,
+      parsed.data.reply_to_message_id ?? null,
+      roomId
+    );
+    res.status(201).json(message);
+  } catch (err) {
+    if (err instanceof RoomError) {
+      const status = err.message.toLowerCase().includes("not found") ? 404 : 400;
+      res.status(status).json({ error: err.message, hint: err.hint });
+      return;
+    }
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
 app.patch("/api/rooms/:roomId", (req: Request, res: Response) => {
   const roomId = Array.isArray(req.params.roomId) ? req.params.roomId[0] : req.params.roomId;
   const parsed = updateRoomBodySchema.safeParse(req.body ?? {});
@@ -295,6 +335,209 @@ app.get("/api/export", (req: Request, res: Response) => {
     `attachment; filename="bulletin-events-${safeSlug}.jsonl"`
   );
   res.send(jsonl);
+});
+
+app.get("/api/rooms/:roomId/logs", (req: Request, res: Response) => {
+  const roomId = Array.isArray(req.params.roomId) ? req.params.roomId[0] : req.params.roomId;
+  const listing = store.getRoomLogger().listRoomFiles(roomId);
+  if (!listing) {
+    res.status(404).json({ error: `No logs found for room "${roomId}".` });
+    return;
+  }
+  res.json(listing);
+});
+
+app.get("/api/rooms/:roomId/logs/rooms/:subRoom/:file", (req: Request, res: Response) => {
+  const roomId = Array.isArray(req.params.roomId) ? req.params.roomId[0] : req.params.roomId;
+  const subRoom = Array.isArray(req.params.subRoom) ? req.params.subRoom[0] : req.params.subRoom;
+  const fileName = Array.isArray(req.params.file) ? req.params.file[0] : req.params.file;
+  const result = store.getRoomLogger().readRoomFile(roomId, `rooms/${subRoom}/${fileName}`);
+  if (!result.ok) {
+    res.status(result.status).json({ error: result.error });
+    return;
+  }
+  res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+  res.send(result.content);
+});
+
+app.get("/api/rooms/:roomId/logs/:file", (req: Request, res: Response) => {
+  const roomId = Array.isArray(req.params.roomId) ? req.params.roomId[0] : req.params.roomId;
+  const fileName = Array.isArray(req.params.file) ? req.params.file[0] : req.params.file;
+  const result = store.getRoomLogger().readRoomFile(roomId, fileName);
+  if (!result.ok) {
+    res.status(result.status).json({ error: result.error });
+    return;
+  }
+  res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+  res.send(result.content);
+});
+
+app.post("/api/rooms/:roomId/pov", (req: Request, res: Response) => {
+  const roomId = Array.isArray(req.params.roomId) ? req.params.roomId[0] : req.params.roomId;
+  const parsed = savePovScreenshotBodySchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid POV screenshot payload", details: parsed.error.flatten() });
+    return;
+  }
+  let resolvedModule: "karen" | "graph" | "minecraft" | "system" = "minecraft";
+  try {
+    resolvedModule = store.getInfo(roomId).module;
+  } catch {
+    // Keep default "minecraft" if room isn't in store yet
+  }
+  const result = store.getRoomLogger().savePovScreenshot({
+    room_id: roomId,
+    module: resolvedModule,
+    bot_name: parsed.data.bot_name,
+    image_data_url: parsed.data.image_data_url,
+    position: parsed.data.position ?? null,
+    layout: parsed.data.layout,
+    camera: parsed.data.camera,
+    captured_at: parsed.data.captured_at,
+  });
+  if (!result.ok) {
+    res.status(result.status).json({ error: result.error });
+    return;
+  }
+  res.json({ ok: true, entry: result.entry });
+});
+
+app.get("/api/rooms/:roomId/pov/:file", (req: Request, res: Response) => {
+  const roomId = Array.isArray(req.params.roomId) ? req.params.roomId[0] : req.params.roomId;
+  const fileName = Array.isArray(req.params.file) ? req.params.file[0] : req.params.file;
+  const result = store.getRoomLogger().readPovScreenshot(roomId, fileName);
+  if (!result.ok) {
+    res.status(result.status).json({ error: result.error });
+    return;
+  }
+  res.setHeader("Content-Type", result.contentType);
+  res.setHeader("Cache-Control", "no-store");
+  res.send(result.buffer);
+});
+
+app.get("/api/runs", (_req: Request, res: Response) => {
+  const recorded = store.getRoomLogger().listRecordedRuns();
+  const portalRooms = store.listPortalRooms();
+  const activeIds = new Set(
+    portalRooms.filter((r) => r.status === "active").map((r) => r.room_id)
+  );
+  const runs = recorded.map((run) => ({
+    ...run,
+    is_live:
+      activeIds.has(run.run_key) || run.room_ids.some((id) => activeIds.has(id)),
+  }));
+  res.json({ runs });
+});
+
+app.get("/api/runs/:runKey/replay", (req: Request, res: Response) => {
+  const runKey = Array.isArray(req.params.runKey) ? req.params.runKey[0] : req.params.runKey;
+  const bundle = store.getRoomLogger().getRunReplayBundle(runKey);
+  if (bundle) {
+    res.json(bundle);
+    return;
+  }
+
+  // Fallback for pre-patch runs that only exist in store/events.jsonl
+  const matchingRooms = store
+    .listPortalRooms()
+    .filter((r) => r.room_id === runKey || r.parent_group === runKey);
+  if (matchingRooms.length === 0) {
+    res.status(404).json({ error: `No recorded run or room found for "${runKey}".` });
+    return;
+  }
+
+  const messages = matchingRooms
+    .flatMap((r) => store.getMessages(undefined, r.room_id))
+    .sort((a, b) => String(a.timestamp).localeCompare(String(b.timestamp)));
+
+  res.json({
+    run_key: runKey,
+    folder_name: null,
+    module: matchingRooms[0].module,
+    room_dir: null,
+    has_snapshot: false,
+    pre_patch_only: true,
+    snapshot: null,
+    rooms: matchingRooms,
+    events: [],
+    messages,
+    files: [],
+  });
+});
+
+// ---------------- Write-Only Internal Logging API (Never Exposed on /mcp) ----------------
+
+app.post("/internal/logs/snapshot", (req: Request, res: Response) => {
+  const parsed = internalLogSnapshotBodySchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid log snapshot payload", details: parsed.error.flatten() });
+    return;
+  }
+  const saved = store.getRoomLogger().saveSnapshot({
+    room_id: parsed.data.room_id,
+    group_id: parsed.data.group_id ?? null,
+    module: parsed.data.module,
+    snapshot: parsed.data.snapshot,
+    updated_at: parsed.data.updated_at,
+  });
+  if (!saved) {
+    res.status(500).json({ error: "Failed to persist snapshot." });
+    return;
+  }
+  res.json({ ok: true, folderKey: saved.folderKey, module: saved.module, roomDir: saved.roomDir });
+});
+
+app.post("/internal/logs/session", (req: Request, res: Response) => {
+  const parsed = internalLogSessionBodySchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid log session payload", details: parsed.error.flatten() });
+    return;
+  }
+  const session = store.getRoomLogger().ensureSession({
+    roomId: parsed.data.room_id,
+    groupId: parsed.data.group_id ?? null,
+    module: parsed.data.module,
+    memberNames: parsed.data.member_names,
+    createdAt: parsed.data.created_at,
+  });
+  res.json({
+    ok: true,
+    ...(session ?? { folderKey: null, module: null, roomDir: null, bulletinLogPath: null, fullLogPath: null }),
+  });
+});
+
+app.post("/internal/logs/event", (req: Request, res: Response) => {
+  const parsed = internalLogEventBodySchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid log event payload", details: parsed.error.flatten() });
+    return;
+  }
+  const logger = store.getRoomLogger();
+  const items = "events" in parsed.data ? parsed.data.events : [parsed.data];
+  let logged = 0;
+  for (const item of items) {
+    const rec = logger.log(item);
+    if (rec) logged += 1;
+  }
+  res.json({ ok: true, logged });
+});
+
+app.post("/internal/logs/watch-transcripts", (req: Request, res: Response) => {
+  const parsed = internalWatchTranscriptsBodySchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({
+      error: "Invalid watch-transcripts payload",
+      details: parsed.error.flatten(),
+    });
+    return;
+  }
+  const watching = transcriptWatcher.watchRoom({
+    room_id: parsed.data.room_id,
+    group_id: parsed.data.group_id ?? null,
+    module: parsed.data.module,
+    agents: parsed.data.agents,
+  });
+  res.json({ ok: true, watching });
 });
 
 // ---------------- Isolated MCP Endpoint ----------------
@@ -397,13 +640,20 @@ const isMainModule =
   (process.argv[1].endsWith("index.js") || process.argv[1].endsWith("index.ts"));
 
 if (isMainModule) {
+  if (store.getLogInboxDir()) {
+    transcriptWatcher.start();
+  }
   const httpServer = app.listen(PORT, HOST, () => {
     console.log(`bulletin-mcp listening at http://${HOST}:${PORT}/mcp`);
     console.log(`Health check: http://${HOST}:${PORT}/health`);
+    if (store.getRoomsLogDir()) {
+      console.log(`Room log archive: ${store.getRoomsLogDir()}`);
+    }
   });
 
   const shutdown = (signal: string) => {
     console.log(`Received ${signal}; shutting down bulletin-mcp...`);
+    transcriptWatcher.stop();
     httpServer.close(() => {
       process.exit(0);
     });
